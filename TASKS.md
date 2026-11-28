@@ -1,0 +1,18 @@
+# Plan de trabajo
+
+Estados basados en evidencia del entorno; no equivalen a criterios de aceptación finales.
+
+| ID | Frente | Estado | Dependencia | Criterio de cierre | Verificación |
+|---|---|---|---|---|---|
+| T-01 | SDD y contrato | Completa | — | SPEC, PLAN, TASKS y AGENTS coherentes con el contexto | Revisión cruzada de documentos |
+| T-02 | Infraestructura | Completa | T-01 | Compose con versiones fijas, persistencia y puertos locales | `docker compose ps`, healthcheck y `/healthz/readiness` |
+| T-03 | Esquema y seed | Completa | T-01/T-02 | Migración inicial y 12 eventos sintéticos verificables | `database/tests/catalog_integrity.sql` |
+| T-04 | Herramientas de datos | Completa | T-03 | Búsqueda parametrizada y cotización persistida, sin reserva | `./scripts/db_test.sh` |
+| T-05 | Workflow conversacional | En curso | T-04 | Webhook, validación, agente, OpenRouter primario, Gemini fallback, memoria y respuesta JSON | Template nuevo saneado; flujo activo en n8n aún debe actualizarse y asignar credenciales |
+| T-06 | Confirmación y outbox | En curso | T-04/T-05 | Transacción, autorización, bloqueo, idempotencia y outbox | Checkout demo implementado; prueba de integración con PostgreSQL y reintento sin doble descuento. Falta prueba de concurrencia. |
+| T-07 | Streamlit | En curso | T-05/T-06 | Chat, evidencia, propuesta y formulario autenticados | CQS-01 pasa pruebas aisladas; el cambio de sesión y gateway aún no se publica. Pendiente activar la compra desde el dashboard. |
+| T-08 | QR/PDF y Telegram | En curso | T-06/T-07 | Pase autorizado, vínculo y envío/reintento | QR PNG por boleta y envío simulado verificados; pendientes bot real y PDF. |
+| T-09 | Calidad | Pendiente | T-04 a T-08 | Suite y persistencia documentadas con resultados reales | Unitarias, integración, E2E |
+| T-10 | Entrega | Pendiente | T-09 | README, presentación, guion y revisión de seguridad | Arranque limpio y checklist de aceptación |
+
+No se asignan responsables nominales porque el equipo no los indicó. T-02/T-03 se completaron antes de abrir este plan; T-01 y T-04 se completaron antes de T-05.
