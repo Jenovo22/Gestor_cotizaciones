@@ -26,7 +26,7 @@ The dashboard originally sent an unregistered conversation UUID, so catalog look
 
 - [x] CQS-01 — Add signed one-use chat-turn ingress, register/refresh session before n8n, preserve the proof-free workflow contract, and deploy locally. Evidence: commits `44d4969` (DB) and `68483a7` (gateway/workflow); migration 006 applied; isolated DB suite passed exact 250272 COP quote behavior, nonce replay/stale rejection, no stock decrement, and unchanged existing quote expiry. Unit suite: 14 tests, 13 passed, 1 skipped because it requires the live local PostgreSQL checkout fixture. App and n8n health endpoints returned `ok`; workflow is active. Live quote test is not part of this completed ingress unit.
 - [x] CQS-02 — Enforce the selected quote-readiness behavior (one explicit event/locality exact match plus explicit quantity causes quote invocation; a unique base name may omit a descriptive suffix such as `(DEMO)`; multiple/missing matches ask for clarification) and cover it with focused workflow tests. Commits `d9a485d` and `5e034b2`; workflow imported/published, n8n restarted, active status and both existing PostgreSQL credential bindings verified. No further provider call was made after the alias update.
-- [ ] CQS-03 — With fresh explicit authorization, run one synthetic end-to-end quote through the updated dashboard and verify event, locality, quantity, total, and no reservation. No further provider call is authorized yet.
+- [x] CQS-03 — After fresh user authorization, run one synthetic end-to-end quote through the updated dashboard/gateway/n8n and verify event, locality, quantity, total, and no reservation.
 
 ## Acceptance criteria
 
@@ -42,7 +42,7 @@ The dashboard originally sent an unregistered conversation UUID, so catalog look
 - `.venv/bin/python -m unittest discover -s tests -v`: 14 discovered, 13 passed, 1 skipped (`requires local migrated PostgreSQL`).
 - `bash scripts/db_test_isolated.sh`: passed; exact reference fixture was 250272 COP and stock/quote-expiry invariants held.
 - `docker compose config --quiet`: passed; local app and n8n health endpoints returned `ok`; migration 006 is recorded and the chat workflow is active.
-- Two authorized requests to the original workflow returned HTTP 200 and matching session IDs but only invoked `consultar_catalogo_eventos`; no quote was returned. A later authorized request to the deterministic workflow also returned HTTP 200 but lacked a quote because the title suffix was omitted. Do not claim end-to-end quote success until CQS-03 passes.
+- Two authorized requests to the original workflow returned HTTP 200 and matching session IDs but only invoked `consultar_catalogo_eventos`; no quote was returned. A later authorized request to the initial deterministic workflow also returned HTTP 200 but lacked a quote because the title suffix was omitted. CQS-03 passed after the unique-base alias was redeployed.
 - Current branch: `fix/chat-session-reviewable`; unique-base correction commit `5e034b2`. No push or PR.
 - Engram mirror is pending: `mem_save` could not confirm session registration; the local document is authoritative until synchronization succeeds.
 - CQS-02 implementation uses deterministic post-agent catalog validation and parameterized quote nodes, runtime credential handoff in the merge helper, and offline fixtures/tests. Scoped review correction filters locality candidates to the uniquely matched event; the fixture verifies that the same locality label on an unrelated event is not ambiguous, while repeated event names across event IDs still clarify.
@@ -52,7 +52,8 @@ The dashboard originally sent an unregistered conversation UUID, so catalog look
 - Deployment completed locally with `bash scripts/n8n_import.sh --update`, publishing workflow `b0a00000-0000-4000-8000-000000000014`, and restarting n8n. Database readback after the alias correction confirmed active=true and `BoletoAI PostgreSQL Tools` assigned to both deterministic Postgres nodes; Streamlit and n8n health endpoints returned `ok`.
 - After deployment, one authorized live request returned HTTP 200 with a matching session but no quote; local catalog readback showed the unique title is `Risas a 2.150 Metros (DEMO)`, while the message omitted `(DEMO)`. The user approved treating a unique base name as a match, with clarification if multiple events share that base. No reservation, payment, or Telegram action occurred.
 - Alias-correction checks: `node tests/test_workflow_quote_fallback.js` passed; `.venv/bin/python -m unittest discover -s tests -v` passed (15 tests, 1 existing PostgreSQL-gated skip); workflow JSON/Code-node syntax and `git diff --check` passed. The alias correction was deployed; active status, credential bindings, and app/n8n health were rechecked. No provider call was made after the alias fix.
+- CQS-03 live test, after explicit authorization: one request returned HTTP 200/status `ok`, matching session, both catalog and quote tools, event `Risas a 2.150 Metros (DEMO)`, locality `General`, quantity 2, total `79996 COP`, and `reserva_confirmada: null`. No automatic retry, payment, Telegram action, or reservation was performed.
 
 ## Next step
 
-Ask for fresh explicit authorization before the CQS-03 live provider test. Dashboard: `http://localhost:8501`.
+The work is complete and deployed. Dashboard: `http://localhost:8501`; n8n editor: `http://localhost:5678`.
