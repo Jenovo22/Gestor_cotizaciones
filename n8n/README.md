@@ -21,7 +21,7 @@ OpenRouter queda como modelo primario y Gemini como fallback del mismo agente. E
 
 ### Sesión del chat y actualización del flujo (CQS-01)
 
-El cambio está implementado localmente y pasa `tests/test_chat_proxy.py` y `bash scripts/db_test_isolated.sh`; **todavía no está desplegado en la instancia activa**. El dashboard envía la prueba de turno a `checkout:/chat`. Checkout valida y consume el nonce en PostgreSQL y luego envía a n8n únicamente el UUID, el mensaje y la acción. **No importes ni publiques un flujo que vuelva a enviar `attestation`, nonce o timestamp a n8n.**
+El gateway de sesión firmada ya está desplegado en la instancia local: el dashboard envía cada turno a `checkout:/chat`; checkout verifica y consume la prueba en PostgreSQL y a n8n solo reenvía `session_id`, el mensaje y la acción. **No importes ni publiques un flujo que vuelva a enviar `attestation`, nonce o timestamp a n8n.**
 
 Verifica la migración y el límite de confianza antes de actualizar:
 
@@ -30,7 +30,13 @@ bash scripts/db_test_isolated.sh
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-El flujo n8n no tiene autenticación propia porque su ruta solo se consume a través del gateway local de checkout; el puerto `5678` debe seguir enlazado a loopback y nunca publicarse a una red externa. `./scripts/n8n_import.sh --update` conserva las credenciales de modelo, memoria y tools por nombre de nodo, quita la credencial Webhook obsoleta y deja el workflow inactivo; revisa las asignaciones y publícalo explícitamente. No modifiques el workflow de compra.
+El flujo n8n no tiene autenticación propia porque su ruta solo se consume a través del gateway local de checkout; el puerto `5678` debe seguir enlazado a loopback y nunca publicarse a una red externa. `bash scripts/n8n_import.sh --update` conserva las credenciales por nombre de nodo y el helper asigna el vínculo PostgreSQL ya existente a los nodos deterministas nuevos; no guarda IDs ni secretos en el JSON del repositorio. La importación desactiva el workflow: publícalo explícitamente y reiniciá n8n para aplicar cambios. No modifiques el workflow de compra.
+
+### Cotización determinista (CQS-02)
+
+La cotización no depende de que el modelo decida invocar una herramienta. Tras la respuesta del agente, el workflow compara los nombres explícitos del mensaje con el catálogo (hasta 50 filas) y solo calcula si encuentra un evento y una localidad únicos y una cantidad explícita de 1 a 6. Si faltan datos o hay varias coincidencias, pide precisión; no elige por la persona. El cálculo usa `calcular_cotizacion_exacta`, no reserva cupos ni envía Telegram. La consulta es deliberadamente conservadora: si no encuentra el evento entre las primeras 50 filas disponibles, no cotiza.
+
+La plantilla local incluye este cambio; la instancia activa necesita reimportación/publicación antes de probarlo. No se volvió a contactar el proveedor del modelo después de los dos intentos de diagnóstico que solo consultaron el catálogo; una prueba en caliente requiere una nueva ejecución autorizada.
 
 Para revertir tras un despliegue, restaura Streamlit y el chat juntos. La migración `006` es aditiva: no borres sesiones ni cotizaciones.
 

@@ -1,5 +1,6 @@
 import json
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -70,6 +71,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("$('Validar contrato').first().json.session_id", quote["options"]["queryReplacement"])
         self.assertNotRegex(catalog["query"], r"(?i)\b(insert|update|delete|drop)\b")
         self.assertNotRegex(quote["query"], r"(?i)\b(insert|update|delete|drop)\b")
+        self.assertEqual(self.workflow["connections"]["calcular_cotizacion_exacta"]["ai_tool"], [])
+        self.assertEqual(self.nodes["Calcular cotización determinista"]["type"], "n8n-nodes-base.postgres")
+        self.assertIn("public.calcular_cotizacion_exacta", self.nodes["Calcular cotización determinista"]["parameters"]["query"])
+
+    def test_offline_deterministic_quote_fallback_and_credential_merge(self):
+        result = subprocess.run(
+            ["node", str(ROOT / "tests" / "test_workflow_quote_fallback.js")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("workflow quote fallback tests passed", result.stdout)
 
     def test_export_has_no_instance_credentials_and_is_inactive(self):
         self.assertFalse(self.workflow["active"])

@@ -26,4 +26,17 @@ for (const node of template.nodes) {
   }
 }
 
+const deterministicNodes = template.nodes.filter((node) => [
+  'Consultar catálogo para cotización determinista',
+  'Calcular cotización determinista',
+].includes(node.name));
+const existingQuoteTool = existingNodes.get('calcular_cotizacion_exacta');
+for (const node of deterministicNodes) {
+  if (existingQuoteTool?.type === 'n8n-nodes-base.postgresTool' && existingQuoteTool.credentials?.postgres) {
+    node.credentials = { postgres: existingQuoteTool.credentials.postgres };
+  } else {
+    delete node.credentials;
+  }
+}
+
 fs.writeFileSync(outputPath, JSON.stringify(template), { mode: 0o600 });

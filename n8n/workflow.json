@@ -205,6 +205,84 @@
       }
     },
     {
+      "id": "b0a00000-0000-4000-8000-000000000018",
+      "name": "Consultar catálogo para cotización determinista",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        400,
+        -120
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM public.consultar_catalogo_eventos(NULL,NULL,NULL,NULL,1,NULL,'total',50)",
+        "options": {}
+      }
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000000019",
+      "name": "Evaluar requisitos deterministas de cotización",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        -120
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const message=$('Validar contrato').first().json.mensaje;const rows=$input.all().map(i=>i.json);const norm=s=>String(s??'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu,' ').trim();const text=' '+norm(message)+' ';const contains=label=>{const n=norm(label);return n&&text.includes(' '+n+' ')};const events=[...new Map(rows.filter(r=>contains(r.nombre_evento)).map(r=>[String(r.evento_id),r])).values()];const locals=events.length===1?[...new Map(rows.filter(r=>String(r.evento_id)===String(events[0].evento_id)&&contains(r.localidad)).map(r=>[String(r.evento_id)+'|'+norm(r.localidad),r])).values()]:[];const pairs=events.flatMap(e=>locals.filter(l=>String(l.evento_id)===String(e.evento_id)));const words={un:1,uno:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6};const quantityPattern=/(?:\\b([1-6]|un|uno|una|dos|tres|cuatro|cinco|seis)\\s+(?:entradas?|boletos?|personas?)\\b|\\b(?:para|somos|seremos|quiero|necesito)\\s+([1-6]|un|uno|una|dos|tres|cuatro|cinco|seis)\\b)/giu;const qs=[...message.matchAll(quantityPattern)].map(m=>m[1]||m[2]).map(x=>/^\\d+$/.test(x)?Number(x):words[x.toLowerCase()]);const quantity=qs.length===1?qs[0]:null;const ready=events.length===1&&locals.length===1&&pairs.length===1&&quantity>=1&&quantity<=6&&Number(pairs[0].aforo_disponible)>=quantity;let respuesta;if(ready)respuesta=String($('BoletoAI Agent').first().json.output??'');else{const missing=[];if(events.length!==1)missing.push('el nombre exacto del evento');if(locals.length!==1)missing.push('la localidad');if(!quantity)missing.push('la cantidad de entradas (de 1 a 6)');else if(pairs.length===1&&Number(pairs[0].aforo_disponible)<quantity)missing.push('una cantidad disponible para esa localidad');respuesta='Para ayudarte con una cotización, indicame '+missing.join(', ')+'.';}return [{json:{quote_ready:ready,evento_id:ready?pairs[0].evento_id:null,localidad:ready?pairs[0].localidad:null,cantidad:ready?quantity:null,respuesta,session_id:$('Validar contrato').first().json.session_id,catalog_rows:rows,http_status:200,response_body:{status:'ok',session_id:$('Validar contrato').first().json.session_id,respuesta,herramientas_usadas:[],propuesta_reserva:null,reserva_confirmada:null,evidencia_grounding:null,error:null}}}];"
+      }
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000000020",
+      "name": "¿Cotización determinista lista?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        880,
+        -120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {"caseSensitive": true,"leftValue": "","typeValidation": "strict","version": 2},
+          "conditions": [{"id": "b0a00000-0000-4000-8000-000000000021","leftValue": "={{ $json.quote_ready }}","rightValue": true,"operator": {"type": "boolean","operation": "true","singleValue": true}}],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000000022",
+      "name": "Calcular cotización determinista",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        -240
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM public.calcular_cotizacion_exacta($1::uuid,$2::text,$3::text,$4::integer,NULL)",
+        "options": {"queryReplacement": "={{ [$('Evaluar requisitos deterministas de cotización').first().json.session_id,$('Evaluar requisitos deterministas de cotización').first().json.evento_id,$('Evaluar requisitos deterministas de cotización').first().json.localidad,$('Evaluar requisitos deterministas de cotización').first().json.cantidad] }}"}
+      }
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000000023",
+      "name": "Formatear cotización determinista",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        -240
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const q=$input.first().json;const ready=$('Evaluar requisitos deterministas de cotización').first().json;const event=ready.catalog_rows.find(r=>r.evento_id===q.evento_id&&r.localidad===q.localidad);if(!q.cotizacion_id||!event)throw new Error('QUOTE_RESULT_UNVERIFIABLE');const proposal={lista_para_confirmar:true,cotizacion_id:q.cotizacion_id,vence_en:q.vence_en,evento_id:q.evento_id,evento_nombre:event.nombre_evento,fecha_evento:event.fecha_hora,recinto:event.recinto,localidad:q.localidad,cantidad:Number(q.cantidad),cupon_aplicado:q.codigo_cupon??null,subtotal:Number(q.subtotal),tarifa_servicio:Number(q.tarifa_servicio),iva_servicio:Number(q.iva_servicio),descuento:Number(q.descuento),total_pagar:Number(q.total_pagar),moneda:q.moneda};return [{json:{http_status:200,response_body:{status:'ok',session_id:ready.session_id,respuesta:'Preparé esta cotización exacta. No reserva ni garantiza cupos.',herramientas_usadas:['consultar_catalogo_eventos','calcular_cotizacion_exacta'],propuesta_reserva:proposal,reserva_confirmada:null,evidencia_grounding:null,error:null}}}];"
+      }
+    },
+    {
       "id": "b0a00000-0000-4000-8000-000000000011",
       "name": "Formatear respuesta API",
       "type": "n8n-nodes-base.code",
@@ -304,17 +382,12 @@
         ]
       ]
     },
-    "BoletoAI Agent": {
-      "main": [
-        [
-          {
-            "node": "Formatear respuesta API",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
+    "BoletoAI Agent": {"main": [[{"node":"Consultar catálogo para cotización determinista","type":"main","index":0}]]},
+    "Consultar catálogo para cotización determinista": {"main": [[{"node":"Evaluar requisitos deterministas de cotización","type":"main","index":0}]]},
+    "Evaluar requisitos deterministas de cotización": {"main": [[{"node":"¿Cotización determinista lista?","type":"main","index":0}]]},
+    "¿Cotización determinista lista?": {"main": [[{"node":"Calcular cotización determinista","type":"main","index":0}],[{"node":"Preparar respuesta de error","type":"main","index":0}]]},
+    "Calcular cotización determinista": {"main": [[{"node":"Formatear cotización determinista","type":"main","index":0}]]},
+    "Formatear cotización determinista": {"main": [[{"node":"Responder webhook","type":"main","index":0}]]},
     "Formatear respuesta API": {
       "main": [
         [
@@ -381,17 +454,7 @@
         ]
       ]
     },
-    "calcular_cotizacion_exacta": {
-      "ai_tool": [
-        [
-          {
-            "node": "BoletoAI Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
-        ]
-      ]
-    }
+    "calcular_cotizacion_exacta": {"ai_tool": []}
   },
   "meta": {
     "templateCredsSetupCompleted": false
