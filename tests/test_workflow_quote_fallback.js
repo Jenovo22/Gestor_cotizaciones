@@ -13,6 +13,8 @@ const catalog = [
   { evento_id: 'EV-1', nombre_evento: 'Concierto Bogotá', localidad: 'Platea', aforo_disponible: 10, fecha_hora: '2030-01-01T00:00:00Z', recinto: 'Teatro' },
   { evento_id: 'EV-2', nombre_evento: 'Concierto Bogotá', localidad: 'General', aforo_disponible: 10, fecha_hora: '2030-02-01T00:00:00Z', recinto: 'Teatro' },
 ];
+const demoRisas = { evento_id: 'RISAS-1', nombre_evento: 'Risas a 2.150 Metros (DEMO)', localidad: 'General',
+  aforo_disponible: 10, fecha_hora: '2030-04-01T00:00:00Z', recinto: 'Teatro' };
 
 function runEvaluation(message, rows = catalog) {
   const referenced = {
@@ -32,6 +34,14 @@ const unique = runEvaluation('Estoy comparando Concierto Bogotá en Platea para 
 assert.equal(unique.quote_ready, true, 'exploration/comparison with unique explicit values must be quote-ready');
 assert.equal(unique.evento_id, 'EV-1');
 assert.equal(unique.cantidad, 2);
+const baseAlias = runEvaluation('Estoy comparando Risas a 2.150 Metros en General para 2 entradas', [demoRisas]);
+assert.equal(baseAlias.quote_ready, true, 'a unique base event name may omit its descriptive parenthetical suffix');
+assert.equal(baseAlias.evento_id, 'RISAS-1');
+assert.equal(baseAlias.localidad, 'General');
+assert.equal(baseAlias.cantidad, 2);
+const sameBaseDifferentSuffix = { ...demoRisas, evento_id: 'RISAS-2', nombre_evento: 'Risas a 2.150 Metros (EN VIVO)' };
+const ambiguousBase = runEvaluation('Estoy comparando Risas a 2.150 Metros en General para 2 entradas', [demoRisas, sameBaseDifferentSuffix]);
+assert.equal(ambiguousBase.quote_ready, false, 'a base shared by multiple event IDs must clarify');
 assert.equal(workflow.connections['BoletoAI Agent'].main[0][0].node, 'Consultar catálogo para cotización determinista');
 assert.equal(workflow.connections.calcular_cotizacion_exacta.ai_tool.length, 0, 'quote must not be model-selected');
 
