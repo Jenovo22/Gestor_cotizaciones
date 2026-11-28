@@ -34,9 +34,9 @@ El flujo n8n no tiene autenticación propia porque su ruta solo se consume a tra
 
 ### Cotización determinista (CQS-02)
 
-La cotización no depende de que el modelo decida invocar una herramienta. Tras la respuesta del agente, el workflow compara los nombres explícitos del mensaje con el catálogo (hasta 50 filas) y solo calcula si encuentra un evento y una localidad únicos y una cantidad explícita de 1 a 6. Si faltan datos o hay varias coincidencias, pide precisión; no elige por la persona. El cálculo usa `calcular_cotizacion_exacta`, no reserva cupos ni envía Telegram. La consulta es deliberadamente conservadora: si no encuentra el evento entre las primeras 50 filas disponibles, no cotiza.
+La cotización no depende de que el modelo decida invocar una herramienta. Tras la respuesta del agente, el workflow compara los nombres explícitos del mensaje con el catálogo (hasta 50 filas) y solo calcula si encuentra un evento y una localidad únicos y una cantidad explícita de 1 a 6. Si faltan datos o hay varias coincidencias, pide precisión; no elige por la persona. El cálculo usa `calcular_cotizacion_exacta`, no reserva cupos ni envía Telegram. La consulta es deliberadamente conservadora: si no encuentra el evento entre las primeras 50 filas disponibles, no cotiza. Como la ruta determinista corre después del agente, un fallo del proveedor del modelo también detiene el turno.
 
-La plantilla local incluye este cambio; la instancia activa necesita reimportación/publicación antes de probarlo. No se volvió a contactar el proveedor del modelo después de los dos intentos de diagnóstico que solo consultaron el catálogo; una prueba en caliente requiere una nueva ejecución autorizada.
+La plantilla se importó y publicó en la instancia local; ambos nodos Postgres deterministas quedaron asociados a la credencial existente. Streamlit está disponible en `http://localhost:8501` y el editor n8n en `http://localhost:5678`. No se hizo una nueva llamada al proveedor después de los dos intentos de diagnóstico; el funcionamiento extremo a extremo con el modelo aún requiere una prueba en caliente autorizada.
 
 Para revertir tras un despliegue, restaura Streamlit y el chat juntos. La migración `006` es aditiva: no borres sesiones ni cotizaciones.
 
