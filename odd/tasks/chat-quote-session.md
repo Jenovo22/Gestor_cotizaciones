@@ -2,16 +2,17 @@
 
 ## Objective
 
-Ensure each signed dashboard chat turn is bound to an owned PostgreSQL chat session before it reaches n8n, and make quote requests reliably calculate and display exact persisted quotes without reserving stock or creating purchases.
+Ensure signed dashboard chat turns are bound to owned PostgreSQL sessions, allow open-ended discovery of available events, and calculate exact persisted quotes when the user provides sufficient unique details—without reserving stock or creating purchases.
 
 ## Problem and rationale
 
-The dashboard originally sent an unregistered conversation UUID, so catalog lookup worked but exact quotations failed. The signed gateway now registers/refreshes the session before forwarding sanitized chat fields. Two authorized requests to the original workflow reached n8n but called only the catalog tool. CQS-02 replaced that optional quote-tool decision with a deterministic branch. Its first hot test exposed that a unique event base name must match when the catalog appends `(DEMO)`; the alias correction is now deployed, but has not yet had an authorized provider-backed end-to-end test.
+The dashboard originally sent an unregistered conversation UUID, so catalog lookup worked but exact quotations failed. The signed gateway now registers/refreshes the session before forwarding sanitized chat fields. CQS-02 added a deterministic quote branch and passed a live exact quote. The user then reported a regression: asking which events are available is sent into the quote-readiness clarification and demands an exact event name before showing catalog results.
 
 ## Scope and constraints
 
 - Verify and consume each signed turn at checkout; forward only `session_id`, `mensaje`, and `accion` to n8n.
 - The user chose: calculate a quote whenever event, locality, and quantity are available, including during exploration/comparison; ask for missing fields when insufficient.
+- Open-ended event discovery must not require a specific event name or be replaced with quote-only clarification. Preserve the agent's catalog answer when no deterministic quote is ready; quote-request clarification remains for the quote conversation.
 - Disambiguation rule: quote only when one event and one locality are uniquely identified; if multiple catalog matches remain, ask which one instead of selecting on the user's behalf.
 - Deterministic readiness rule: event and locality must each be explicitly present in the user's message and match exactly one catalog result after case/diacritic-insensitive normalization; quantity must be explicitly stated as one supported integer from 1–6. A unique event may match its base name with a descriptive parenthetical suffix (such as `(DEMO)`) omitted; if multiple events share that base, ask which one. Missing or multiple matches are not ready and require clarification.
 - Implementation direction: use a deterministic workflow branch and the existing parameterized PostgreSQL quote function, not an optional LLM tool call. The deployed workflow's existing `BoletoAI PostgreSQL Tools` credential is a PostgreSQL credential shared by its catalog/quote nodes; extend the merge helper to transfer that existing binding to the new deterministic Postgres node without storing credential IDs/secrets in the template.
@@ -27,12 +28,14 @@ The dashboard originally sent an unregistered conversation UUID, so catalog look
 - [x] CQS-01 — Add signed one-use chat-turn ingress, register/refresh session before n8n, preserve the proof-free workflow contract, and deploy locally. Evidence: commits `44d4969` (DB) and `68483a7` (gateway/workflow); migration 006 applied; isolated DB suite passed exact 250272 COP quote behavior, nonce replay/stale rejection, no stock decrement, and unchanged existing quote expiry. Unit suite: 14 tests, 13 passed, 1 skipped because it requires the live local PostgreSQL checkout fixture. App and n8n health endpoints returned `ok`; workflow is active. Live quote test is not part of this completed ingress unit.
 - [x] CQS-02 — Enforce the selected quote-readiness behavior (one explicit event/locality exact match plus explicit quantity causes quote invocation; a unique base name may omit a descriptive suffix such as `(DEMO)`; multiple/missing matches ask for clarification) and cover it with focused workflow tests. Commits `d9a485d` and `5e034b2`; workflow imported/published, n8n restarted, active status and both existing PostgreSQL credential bindings verified. No further provider call was made after the alias update.
 - [x] CQS-03 — After fresh user authorization, run one synthetic end-to-end quote through the updated dashboard/gateway/n8n and verify event, locality, quantity, total, and no reservation.
+- [ ] CQS-04 — Restore open-ended event discovery. When quote readiness is false, the workflow now routes to the response formatter, which preserves the agent's answer and catalog tool evidence; deterministic quote readiness and true branch remain unchanged. Prompt distinguishes open-ended/filter discovery from quote requirements. Offline regressions cover open and city/category-filtered discovery without a quote, agent clarification preservation, false-branch routing, and prompt parity. Independent verification found no blockers; pending local commit and deployment. No provider call has been authorized or made.
 
 ## Acceptance criteria
 
 - First signed turn provisions an owned session; its owner can refresh; mismatched ownership stops before the agent.
 - n8n never receives the nonce, attestation, timestamp, or reusable per-session proof.
 - When one explicitly named event (including a unique base name with an omitted descriptive parenthetical suffix), one explicitly named locality, and an explicit supported quantity (1–6) are uniquely identified, the workflow invokes the exact persisted quote function even during exploration/comparison; matching is case/diacritic-insensitive, exact, and not fuzzy. If data is missing or multiple matches remain, it asks for clarification without inventing or choosing values.
+- A general request such as “¿Qué eventos hay disponibles?” can return catalog results without an event name; a non-ready quote branch must not overwrite discovery output with a blanket quote clarification.
 - A quote response includes verified event/locality/quantity and exact database amounts; it does not reserve stock, create a purchase, or send Telegram.
 - A quote-ready response cannot be reported as successful with no quote-tool evidence.
 - Workflow template remains free of provider credentials and checkout behavior remains separate.
@@ -53,7 +56,8 @@ The dashboard originally sent an unregistered conversation UUID, so catalog look
 - After deployment, one authorized live request returned HTTP 200 with a matching session but no quote; local catalog readback showed the unique title is `Risas a 2.150 Metros (DEMO)`, while the message omitted `(DEMO)`. The user approved treating a unique base name as a match, with clarification if multiple events share that base. No reservation, payment, or Telegram action occurred.
 - Alias-correction checks: `node tests/test_workflow_quote_fallback.js` passed; `.venv/bin/python -m unittest discover -s tests -v` passed (15 tests, 1 existing PostgreSQL-gated skip); workflow JSON/Code-node syntax and `git diff --check` passed. The alias correction was deployed; active status, credential bindings, and app/n8n health were rechecked. No provider call was made after the alias fix.
 - CQS-03 live test, after explicit authorization: one request returned HTTP 200/status `ok`, matching session, both catalog and quote tools, event `Risas a 2.150 Metros (DEMO)`, locality `General`, quantity 2, total `79996 COP`, and `reserva_confirmada: null`. No automatic retry, payment, Telegram action, or reservation was performed.
+- CQS-04 checks passed after synchronizing the embedded prompt: the quote fallback Node test and 15-test Python suite passed (1 existing PostgreSQL-gated skip), along with workflow JSON/prompt parity and `git diff --check`. Independent review found no blockers. No provider, database, reservation, Telegram, payment, remote, or deployment call was made for this work.
 
 ## Next step
 
-The work is complete and deployed. Dashboard: `http://localhost:8501`; n8n editor: `http://localhost:5678`.
+Commit CQS-04 and update/publish the local workflow; no provider call is authorized for this correction.
