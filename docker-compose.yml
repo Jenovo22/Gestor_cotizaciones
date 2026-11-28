@@ -1,0 +1,92 @@
+name: boletoai
+
+services:
+  postgres:
+    image: postgres:18.3
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      N8N_DB_PASSWORD: ${N8N_DB_PASSWORD:?Set N8N_DB_PASSWORD in .env}
+      BOLETOAI_DB_PASSWORD: ${BOLETOAI_DB_PASSWORD:?Set BOLETOAI_DB_PASSWORD in .env}
+      BOLETOAI_AGENT_DB_PASSWORD: ${BOLETOAI_AGENT_DB_PASSWORD:?Set BOLETOAI_AGENT_DB_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres_admin -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  n8n:
+    image: n8nio/n8n:2.32.5
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8n_user
+      DB_POSTGRESDB_PASSWORD: ${N8N_DB_PASSWORD:?Set N8N_DB_PASSWORD in .env}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5678/
+      N8N_WEBHOOK_URL: http://localhost:5678/
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:?Set N8N_WEBHOOK_SECRET in .env}
+      N8N_SECURE_COOKIE: "false"
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      GENERIC_TIMEZONE: America/Bogota
+      TZ: America/Bogota
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - n8n
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      BOLETOAI_WEBHOOK_URL: http://checkout:8000/chat
+      BOLETOAI_CHECKOUT_URL: http://n8n:5678/webhook/boletoai-compra
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:?Set N8N_WEBHOOK_SECRET in .env}
+      BOLETOAI_CHAT_SIGNING_KEY: ${BOLETOAI_CHAT_SIGNING_KEY:?Set BOLETOAI_CHAT_SIGNING_KEY in .env}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  checkout:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    command: ["python", "-m", "uvicorn", "app.checkout_api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BOLETOAI_DB_PASSWORD: ${BOLETOAI_DB_PASSWORD:?Set BOLETOAI_DB_PASSWORD in .env}
+      N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:?Set N8N_WEBHOOK_SECRET in .env}
+      BOLETOAI_CHAT_SIGNING_KEY: ${BOLETOAI_CHAT_SIGNING_KEY:?Set BOLETOAI_CHAT_SIGNING_KEY in .env}
+      N8N_CHAT_WEBHOOK_URL: http://n8n:5678/webhook/boletoai-agente
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+
+volumes:
+  postgres_data:
+  n8n_data:

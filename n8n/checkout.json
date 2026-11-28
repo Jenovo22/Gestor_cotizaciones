@@ -1,0 +1,49 @@
+{
+  "id": "BoletoAIDemoCheckout",
+  "name": "BoletoAI - Compra demo",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  },
+  "nodes": [
+    {
+      "id": "b0a00000-0000-4000-8000-000000000021",
+      "name": "Webhook compra demo",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "webhookId": "b0a00000-0000-4000-8000-000000000023",
+      "position": [0, 0],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "boletoai-compra",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      }
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000000022",
+      "name": "Servicio de compra",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "http://checkout:8000/checkout",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {"timeout": 35000}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook compra demo": {"main": [[{"node":"Servicio de compra","type":"main","index":0}]]}
+  }
+}

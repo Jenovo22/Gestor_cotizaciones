@@ -1,0 +1,291 @@
+"""Internal deterministic checkout service, called through n8n."""
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+from uuid import UUID, uuid4
+
+import psycopg
+import requests
+from psycopg.rows import dict_row
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from app.chat_attestation import signing_key, verify_turn
+from app.telegram_checkout import TelegramRejected, TelegramUncertain, deliver, phone_digits, telegram
+
+
+class CheckoutError(Exception):
+    pass
+
+
+def connect():
+    return psycopg.connect(host="postgres", dbname="boletoai", user="boletoai_user",
+                           password=os.environ["BOLETOAI_DB_PASSWORD"], connect_timeout=5, row_factory=dict_row)
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def phone_hash(digits):
+    return hmac.digest(os.environ["N8N_WEBHOOK_SECRET"].encode(), digits.encode(), "sha256").hex()
+
+
+def bot_config():
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    username = os.getenv("TELEGRAM_BOT_USERNAME", "").removeprefix("@")
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+        raise CheckoutError("El bot de Telegram aún no está configurado.")
+    return token, username
+
+
+def prepare(body):
+    _, username = bot_config()
+    phone = body.get("telefono")
+    digits = phone_digits(phone)
+    if not digits or not phone.startswith("+"):
+        raise CheckoutError("Ingresa tu número con código de país, por ejemplo +57…")
+    quantity, event, locality = (body.get(key) for key in ("cantidad", "evento_id", "localidad"))
+    if type(quantity) is not int or not 1 <= quantity <= 6:
+        raise CheckoutError("Elige entre 1 y 6 boletas.")
+    if not all(isinstance(value, str) and 1 <= len(value) <= 120 for value in (event, locality)):
+        raise CheckoutError("Elige un evento y una localidad del catálogo.")
+    order, access, link = uuid4(), secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+    with connect() as db:
+        db.execute("INSERT INTO sesiones (session_id, token_hash, vence_en) VALUES (%s, %s, now() + interval '15 minutes')",
+                   (order, bytes.fromhex(digest(access))))
+        quote = db.execute("SELECT * FROM calcular_cotizacion_exacta(%s,%s,%s,%s)", (order, event, locality, quantity)).fetchone()
+        db.execute("""INSERT INTO compras_demo (id, acceso_hash, enlace_hash, telefono_hash, cotizacion_id, expira_en)
+                      VALUES (%s,%s,%s,%s,%s,%s)""",
+                   (order, digest(access), digest(link), phone_hash(digits), quote["cotizacion_id"], quote["vence_en"]))
+    return {"compra": str(order), "acceso": access, "enlace": f"https://t.me/{username}?start={link}",
+            "total": quote["total_pagar"], "cantidad": quantity}
+
+
+def process_update(db, token, update):
+    message = update.get("message") or {}
+    sender, chat = message.get("from", {}), message.get("chat", {})
+    chat_id = chat.get("id")
+    if chat.get("type") != "private" or type(chat_id) is not int or chat_id != sender.get("id"):
+        return
+    text = message.get("text", "")
+    start = re.fullmatch(r"/start ([A-Za-z0-9_-]{32})", text)
+    if start:
+        order = db.execute("""SELECT id FROM compras_demo WHERE enlace_hash = %s AND expira_en > now()
+                              AND chat_verificado IS NULL AND (chat_pendiente IS NULL OR chat_pendiente = %s) FOR UPDATE""",
+                           (digest(start[1]), chat_id)).fetchone()
+        if order:
+            db.execute("UPDATE compras_demo SET chat_pendiente = NULL WHERE chat_pendiente = %s AND chat_verificado IS NULL AND id <> %s",
+                       (chat_id, order["id"]))
+            db.execute("UPDATE compras_demo SET chat_pendiente = %s WHERE id = %s", (chat_id, order["id"]))
+            telegram(token, "sendMessage", data={"chat_id": chat_id, "text": "Comparte tu propio contacto para verificar la compra demo.",
+                     "reply_markup": json.dumps({"keyboard": [[{"text": "Compartir mi número", "request_contact": True}]],
+                                                  "resize_keyboard": True, "one_time_keyboard": True})})
+        return
+    contact = message.get("contact") or {}
+    digits = phone_digits(contact.get("phone_number"))
+    if digits and contact.get("user_id") == chat_id and not message.get("forward_origin"):
+        db.execute("""UPDATE compras_demo SET chat_verificado = %s, chat_pendiente = NULL
+                      WHERE chat_pendiente = %s AND telefono_hash = %s AND expira_en > now()
+                        AND chat_verificado IS NULL""", (chat_id, chat_id, phone_hash(digits)))
+
+
+def poll(token):
+    bot_id = int(token.split(":", 1)[0])
+    with connect() as db:
+        if not db.execute("SELECT pg_try_advisory_xact_lock(%s) AS locked", (bot_id,)).fetchone()["locked"]:
+            return
+        db.execute("INSERT INTO telegram_cursor_demo (bot_id) VALUES (%s) ON CONFLICT DO NOTHING", (bot_id,))
+        offset = db.execute("SELECT siguiente FROM telegram_cursor_demo WHERE bot_id=%s", (bot_id,)).fetchone()["siguiente"]
+        updates = telegram(token, "getUpdates", data={"offset": offset, "limit": 20, "timeout": 0,
+                                                       "allowed_updates": '["message"]'})
+        for update in updates:
+            process_update(db, token, update)
+            offset = max(offset, update["update_id"] + 1)
+        db.execute("UPDATE telegram_cursor_demo SET siguiente=%s WHERE bot_id=%s", (offset, bot_id))
+
+
+def authorized(db, body):
+    try:
+        order_id = UUID(str(body.get("compra")))
+    except ValueError:
+        raise CheckoutError("Compra no disponible.") from None
+    access = body.get("acceso")
+    if not isinstance(access, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", access):
+        raise CheckoutError("Compra no disponible.")
+    order = db.execute("""SELECT *, expira_en <= now() AS vencida FROM compras_demo
+                          WHERE id=%s AND acceso_hash=%s FOR UPDATE""", (order_id, digest(access))).fetchone()
+    if not order:
+        raise CheckoutError("Compra no disponible.")
+    return order
+
+
+def reserve(db, order, name):
+    quote = db.execute("SELECT * FROM cotizaciones WHERE cotizacion_id=%s FOR UPDATE", (order["cotizacion_id"],)).fetchone()
+    qty = quote["cantidad"]
+    item = db.execute("""SELECT e.nombre_evento,e.fecha_hora,e.recinto,l.precio_base,l.aforo_disponible
+                        FROM eventos e JOIN localidades l USING(evento_id)
+                        WHERE e.evento_id=%s AND l.localidad=%s AND e.fecha_hora > now()
+                        FOR SHARE OF e FOR UPDATE OF l""", (quote["evento_id"], quote["localidad"])).fetchone()
+    if not item or item["aforo_disponible"] < qty or item["precio_base"] * qty != quote["subtotal"]:
+        raise CheckoutError("Cambió el precio o la disponibilidad. Prepara una nueva compra.")
+    # The legacy reservation code has a four-character suffix; retry collisions without rolling back the checkout.
+    while True:
+        code = db.execute("SELECT 'BOL-' || to_char(now() AT TIME ZONE 'America/Bogota', 'YYYYMMDD') || '-' || %s AS code",
+                          ("".join(secrets.choice("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(4)),)).fetchone()["code"]
+        saved = db.execute("""INSERT INTO reservas (codigo_reserva,session_id,cotizacion_id,idempotency_key,evento_id,localidad,
+                         cantidad,evento_nombre_snapshot,fecha_evento_snapshot,recinto_snapshot,localidad_snapshot,nombre_comprador,
+                         subtotal,tarifa_servicio,iva_servicio,descuento,total_pagar)
+                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                         ON CONFLICT (codigo_reserva) DO NOTHING RETURNING codigo_reserva""",
+                           (code, quote["session_id"], quote["cotizacion_id"], str(order["id"]), quote["evento_id"], quote["localidad"],
+                            qty, item["nombre_evento"], item["fecha_hora"], item["recinto"], quote["localidad"], name,
+                            quote["subtotal"], quote["tarifa_servicio"], quote["iva_servicio"], quote["descuento"], quote["total_pagar"])).fetchone()
+        if saved:
+            break
+    db.execute("UPDATE localidades SET aforo_disponible=aforo_disponible-%s WHERE evento_id=%s AND localidad=%s",
+               (qty, quote["evento_id"], quote["localidad"]))
+    db.execute("UPDATE cotizaciones SET consumida_en=now() WHERE cotizacion_id=%s", (quote["cotizacion_id"],))
+    db.execute("INSERT INTO boletas_demo (reserva,numero) SELECT %s, generate_series(1,%s)", (code, qty))
+    db.execute("INSERT INTO notificaciones (codigo_reserva,destinatario_chat_id) VALUES (%s,%s)", (code, order["chat_verificado"]))
+    db.execute("UPDATE compras_demo SET codigo_reserva=%s WHERE id=%s", (code, order["id"]))
+    return code
+
+
+def confirm(body):
+    token, _ = bot_config()
+    with connect() as db:
+        order = authorized(db, body)
+        code = order["codigo_reserva"]
+        if not code:
+            name = body.get("titular")
+            if body.get("confirmacion") is not True or not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+                raise CheckoutError("Indica el titular y confirma la compra de demostración.")
+            if order["vencida"] or not order["chat_verificado"]:
+                raise CheckoutError("Verifica Telegram antes de confirmar y comprueba que la compra no haya vencido.")
+            code = reserve(db, order, name.strip())
+        claimed = db.execute("""UPDATE notificaciones SET estado='ENVIANDO', intentos=intentos+1
+                                WHERE codigo_reserva=%s AND estado IN ('PENDIENTE','FALLIDO') RETURNING destinatario_chat_id""",
+                             (code,)).fetchone()
+        codes = [str(row["codigo"]) for row in db.execute("SELECT codigo FROM boletas_demo WHERE reserva=%s ORDER BY numero", (code,))]
+        state = db.execute("SELECT estado FROM notificaciones WHERE codigo_reserva=%s", (code,)).fetchone()["estado"]
+
+    if claimed:
+        try:
+            deliver(token, claimed["destinatario_chat_id"], code, codes)
+            state = "ENVIADO"
+        except TelegramRejected:
+            state = "FALLIDO"
+        except TelegramUncertain:
+            # The provider may have accepted the media. Do not automatically duplicate it.
+            state = "ENVIANDO"
+        with connect() as db:
+            db.execute("UPDATE notificaciones SET estado=%s, fecha_envio=CASE WHEN %s='ENVIADO' THEN now() END WHERE codigo_reserva=%s",
+                       (state, state, code))
+    return {"reserva": code, "cantidad": len(codes), "entrega": state}
+
+
+def dispatch(body):
+    action = body.get("accion")
+    if action == "catalogo":
+        with connect() as db:
+            rows = db.execute("""SELECT evento_id,nombre_evento,ciudad,localidad,aforo_disponible
+                                  FROM eventos_localidades WHERE fecha_hora > now() AND aforo_disponible > 0
+                                  ORDER BY fecha_hora, evento_id, localidad LIMIT 50""").fetchall()
+        return {"eventos": rows}
+    if action == "preparar":
+        return prepare(body)
+    if action == "estado":
+        with connect() as db:
+            order = authorized(db, body)
+        if not order["vencida"] and not order["chat_verificado"]:
+            poll(bot_config()[0])
+            with connect() as db:
+                order = authorized(db, body)
+        return {"verificado": bool(order["chat_verificado"]), "vencida": order["vencida"]}
+    if action == "confirmar":
+        return confirm(body)
+    raise CheckoutError("Acción de compra no válida.")
+
+
+async def checkout(request):
+    key = os.getenv("N8N_WEBHOOK_SECRET", "")
+    supplied = request.headers.get("X-BoletoAI-Key", "")
+    if not key or not hmac.compare_digest(key.encode(), supplied.encode()):
+        return JSONResponse({"error": "Solicitud no autorizada."}, status_code=403)
+    raw = await request.body()
+    try:
+        body = json.loads(raw) if len(raw) <= 8192 else None
+        if not isinstance(body, dict):
+            raise CheckoutError("Solicitud de compra no válida.")
+        result = await run_in_threadpool(dispatch, body)
+        return JSONResponse(result)
+    except CheckoutError as exc:
+        return JSONResponse({"error": str(exc)})
+    except (ValueError, psycopg.DataError, psycopg.IntegrityError, psycopg.ProgrammingError):
+        return JSONResponse({"error": "No se pudo procesar la compra. Revisa la selección y la disponibilidad."})
+    except (TelegramRejected, TelegramUncertain, psycopg.OperationalError):
+        return JSONResponse({"error": "El servicio no está disponible. Intenta de nuevo."})
+
+
+def claim_chat_turn(turn):
+    with connect() as db:
+        row = db.execute("SELECT public.registrar_turno_chat(%s, %s, %s) AS session_id", turn).fetchone()
+        return str(row["session_id"]) if row["session_id"] else None
+
+
+async def chat_proxy(request):
+    service_key = os.getenv("N8N_WEBHOOK_SECRET", "")
+    supplied_key = request.headers.get("X-BoletoAI-Key", "")
+    if not service_key or not hmac.compare_digest(service_key.encode(), supplied_key.encode()):
+        return JSONResponse({"error": {"codigo": "UNAUTHORIZED"}}, status_code=403)
+    key = signing_key()
+    if not key:
+        return JSONResponse({"error": {"codigo": "CHAT_SIGNING_NOT_CONFIGURED"}}, status_code=503)
+
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 32768:
+            return JSONResponse({"error": {"codigo": "REQUEST_TOO_LARGE"}}, status_code=413)
+        raw.extend(chunk)
+    try:
+        incoming = json.loads(raw)
+        turn = verify_turn(key, incoming)
+    except (ValueError, RecursionError):
+        incoming, turn = None, None
+    if not turn:
+        return JSONResponse({"error": {"codigo": "FORBIDDEN"}}, status_code=403)
+    try:
+        session_id = await run_in_threadpool(claim_chat_turn, turn)
+    except psycopg.Error:
+        return JSONResponse({"error": {"codigo": "SESSION_AUTH_UNAVAILABLE"}}, status_code=503)
+    if not session_id:
+        return JSONResponse({"error": {"codigo": "FORBIDDEN"}}, status_code=403)
+
+    webhook_url = os.getenv("N8N_CHAT_WEBHOOK_URL", "")
+    if not webhook_url:
+        return JSONResponse({"error": {"codigo": "CHAT_WEBHOOK_NOT_CONFIGURED"}}, status_code=503)
+    # Never forward the attestation, nonce, timestamp, or signing key to n8n.
+    clean_body = {"session_id": session_id, "mensaje": incoming["mensaje"], "accion": "chat"}
+    try:
+        upstream = await run_in_threadpool(
+            requests.post, webhook_url, json=clean_body, timeout=(5, 90), allow_redirects=False
+        )
+        payload = upstream.json()
+    except (requests.RequestException, ValueError):
+        return JSONResponse({"error": {"codigo": "CHAT_SERVICE_UNAVAILABLE"}}, status_code=503)
+    if not upstream.ok or not isinstance(payload, dict) or payload.get("session_id") != session_id:
+        return JSONResponse({"error": {"codigo": "CHAT_SERVICE_UNAVAILABLE"}}, status_code=503)
+    return JSONResponse(payload, status_code=upstream.status_code)
+
+
+app = Starlette(routes=[
+    Route("/checkout", checkout, methods=["POST"]),
+    Route("/chat", chat_proxy, methods=["POST"]),
+])

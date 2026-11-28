@@ -1,0 +1,48 @@
+# Workflow de BoletoAI
+
+## Importar
+
+Desde la raíz del proyecto, ejecutá:
+
+```bash
+./scripts/n8n_import.sh
+```
+
+El importador no reemplaza un workflow del mismo nombre y n8n lo deja inactivo. Abrí `http://localhost:5678`, seleccioná **BoletoAI - Consulta y cotización** y asigná las credenciales requeridas:
+
+| Nodo | Credencial | Configuración |
+|---|---|---|
+| OpenRouter Chat Model | `OpenRouter account` | Credencial ya guardada en n8n; seleccionala en el nodo. El modelo inicial es `nvidia/nemotron-3.5-super-vl:free`; si ya no aparece o no ofrece tool calling, elegí un modelo disponible para tu cuenta que sí soporte herramientas. |
+| Google Gemini Chat Model - Fallback | Google Gemini(PaLM) API | Creá una credencial en [Google AI Studio](https://aistudio.google.com/apikey) y asignala al nodo. El modelo inicial es `models/gemini-2.5-flash`; n8n muestra los modelos disponibles para esa credencial. |
+| Postgres Chat Memory | `BoletoAI Chat Memory PostgreSQL` | Credencial ya importada. Host `postgres`, puerto `5432`, base `n8n`, usuario `n8n_user`; la tabla `n8n_chat_histories` queda separada de las tablas BoletoAI. |
+| Ambos Postgres Tool | `BoletoAI PostgreSQL Tools` | Credencial existente. Host `postgres`, puerto `5432`, base `boletoai`, usuario `boletoai_tools_login`. Ejecuta las funciones acotadas de catálogo y cotización. |
+
+OpenRouter queda como modelo primario y Gemini como fallback del mismo agente. El fallback opera ante errores del modelo primario; asigná y guardá credenciales válidas en ambos nodos. La instancia tiene guardada la credencial OpenRouter, pero todavía no se verificó con una llamada al proveedor ni existe una credencial Gemini.
+
+### Sesión del chat y actualización del flujo (CQS-01)
+
+El cambio está implementado localmente y pasa `tests/test_chat_proxy.py` y `bash scripts/db_test_isolated.sh`; **todavía no está desplegado en la instancia activa**. El dashboard envía la prueba de turno a `checkout:/chat`. Checkout valida y consume el nonce en PostgreSQL y luego envía a n8n únicamente el UUID, el mensaje y la acción. **No importes ni publiques un flujo que vuelva a enviar `attestation`, nonce o timestamp a n8n.**
+
+Verifica la migración y el límite de confianza antes de actualizar:
+
+```bash
+bash scripts/db_test_isolated.sh
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+El flujo n8n no tiene autenticación propia porque su ruta solo se consume a través del gateway local de checkout; el puerto `5678` debe seguir enlazado a loopback y nunca publicarse a una red externa. `./scripts/n8n_import.sh --update` conserva las credenciales de modelo, memoria y tools por nombre de nodo, quita la credencial Webhook obsoleta y deja el workflow inactivo; revisa las asignaciones y publícalo explícitamente. No modifiques el workflow de compra.
+
+Para revertir tras un despliegue, restaura Streamlit y el chat juntos. La migración `006` es aditiva: no borres sesiones ni cotizaciones.
+
+Las credenciales no se incluyen en `workflow.json`. No pegues claves en el workflow ni en el prompt. La cuenta de OpenRouter y los modelos gratuitos disponibles dependen del proveedor; no se puede afirmar que una llamada externa funcionó hasta probarla con la credencial configurada.
+
+## Contrato y límites
+
+- Streamlit envía el turno firmado a `checkout:/chat`. Checkout verifica la firma y consume el nonce antes de reenviar `session_id`, `mensaje` y `accion` al webhook interno de n8n. **No reenvía firma, nonce ni prueba de sesión**.
+- El webhook n8n no valida la firma: solo recibe chat ya autorizado desde la red local de Compose. Mantén el puerto 5678 enlazado a loopback; no publiques n8n ni expongas el webhook a una red externa.
+- El cuerpo recibido por n8n usa `session_id`, `mensaje` y `accion: "chat"`. La verificación de titularidad se realiza en checkout/PostgreSQL antes de iniciar la ejecución del agente.
+- `confirmar_prereserva` devuelve `RESERVATION_FLOW_NOT_READY`: esa rama se habilitará en T-06, fuera del AI Agent.
+- Antes del agente, checkout verifica HMAC/timestamp/nonce y PostgreSQL consume el nonce, registra el UUID del chat en el primer turno o renueva el mismo chat por 15 minutos. No renueva cotizaciones. Un UUID de compra o una prueba vencida/reutilizada recibe `403`; un fallo de autorización de PostgreSQL devuelve `503`. Solo el UUID autorizado y el mensaje pasan al agente.
+- El flujo permanece inactivo hasta asignar credenciales y validar una ejecución de chat/catálogo en local. No actives el envío de Telegram desde este workflow.
+
+La memoria usa Postgres Chat Memory de n8n; búsquedas y cotizaciones usan exclusivamente las funciones parametrizadas `consultar_catalogo_eventos` y `calcular_cotizacion_exacta`.

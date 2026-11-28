@@ -1,0 +1,7 @@
+fpdf2==2.9.0
+Pillow==13.0.0
+python-dotenv==1.2.4
+qrcode==8.2
+requests==2.34.2
+streamlit==1.67.0
+psycopg[binary]==3.2.13
