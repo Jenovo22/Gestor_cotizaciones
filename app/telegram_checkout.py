@@ -1,9 +1,8 @@
-import io
-import json
 import re
 
-import qrcode
 import requests
+
+MAX_DOCUMENT_BYTES = 50_000_000
 
 
 class TelegramRejected(Exception):
@@ -37,22 +36,8 @@ def telegram(token, method, *, data=None, files=None):
     raise TelegramUncertain
 
 
-def qr_png(code):
-    image = qrcode.make(f"BOLETOAI-DEMO:{code}")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def deliver(token, chat, reservation, codes):
-    def photo(index, code):
-        return (f"boleta-{index}.png", qr_png(code), "image/png")
-
-    caption = f"BoletoAI DEMO · {reservation} · Sin pago real"
-    if len(codes) == 1:
-        telegram(token, "sendPhoto", data={"chat_id": chat, "caption": caption}, files={"photo": photo(1, codes[0])})
-        return
-    files = {f"qr{i}": photo(i, code) for i, code in enumerate(codes, 1)}
-    media = [{"type": "photo", "media": f"attach://{key}", "caption": f"{caption} · {i}/{len(codes)}"}
-             for i, key in enumerate(files, 1)]
-    telegram(token, "sendMediaGroup", data={"chat_id": chat, "media": json.dumps(media)}, files=files)
+def deliver(token, chat, pdf_bytes):
+    if len(pdf_bytes) > MAX_DOCUMENT_BYTES:
+        raise TelegramRejected
+    telegram(token, "sendDocument", data={"chat_id": chat},
+             files={"document": ("boletas-demo.pdf", pdf_bytes, "application/pdf")})

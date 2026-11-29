@@ -21,7 +21,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 ## Work units
 
 - [x] DPP-01 — Add hybrid personal-data encryption in Streamlit, private-key decryption only in checkout, server-validated demo-payment authorization, and personal details. Persist no raw cédula; use a keyed HMAC for retry consistency. Commit `a4eb38b`; parent and independent checks passed. No keygen/deployment or real payment/Telegram operation was run.
-- [ ] DPP-02 — Generate a multipage PDF with one unique QR per ticket and deliver it via Telegram `sendDocument`; preserve idempotency and safe retry behavior. Keep renderer shared/testable.
+- [ ] DPP-02 — Generate a multipage PDF with one unique QR per ticket and deliver it via Telegram `sendDocument`; preserve idempotency and safe retry behavior. Implementation and scoped corrections are local; pending parent independent review and commit.
 - [ ] DPP-03 — Return seeded `nombre_evento` and other user-facing catalog fields to the chat evidence/dashboard while preserving event IDs as internal keys.
 
 ## Acceptance criteria
@@ -37,12 +37,12 @@ The current checkout skips any payment step and reserves demo inventory immediat
 
 ## Verification and progress
 
-- DPP-01 implementation is committed as `a4eb38b` and independently reviewed with no blockers. DPP-02 (PDF/Telegram document) and DPP-03 (event-name evidence) remain unimplemented.
+- DPP-01 implementation is committed as `a4eb38b` and independently reviewed with no blockers. DPP-02 PDF/Telegram implementation and this correction are local and uncommitted; pending parent independent review. DPP-03 event-name evidence remains unimplemented.
 - DPP-01 retry/key-generation regressions passed. Full unit suite: 24 passed, 1 existing database integration test skipped. `bash scripts/db_test_isolated.sh` passed including migration 007/HMAC constraints. No keygen was run, no keys were generated, and no deployment or real payment/Telegram operation occurred.
 
 - Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; one checkout database test is skipped unless its local fixture is enabled.
 - Focused database regression: `bash scripts/db_test_isolated.sh`; add migration `007` and transactional SQL tests only if a schema change is needed.
-- Add unit tests for PDF page count, QR uniqueness/decoding, accented/long names, ID redaction/storage policy, consent gating, no double reservation, Telegram `sendDocument` mock, retry behavior, and event-name evidence.
+- DPP-02 offline tests cover PDF bytes/pages, unique opaque QR inputs, accented/long names, early rejection of unsupported font characters, the decimal Telegram size boundary, multipart `sendDocument`, and rejected/uncertain delivery classifications. The existing optional PostgreSQL regression covers same-ticket retry/no double reservation; live Telegram is not tested.
 - Do not use `.env` values in output. Do not run actual Telegram or payment-provider requests.
 - Route: delegated direct implementation; understanding/writing crosses `app/checkout_ui.py`, `app/checkout_api.py`, `app/telegram_checkout.py`, asymmetric-key helper/setup, DB migration/tests, n8n checkout workflow, dashboard evidence, SPEC/PLAN/TASKS, and docs. Single writer; no parallel writers.
 - TDD is not configured. Delivery strategy `ask-on-risk`; chain strategy is `stacked-to-main` only if PR slicing is later authorized. DPP-01 is 706 changed lines because encrypted PII transport, consent gating, migration, docs, and regression tests form one coherent security boundary; splitting it would leave incomplete states. The 400-line heuristic is advisory, not a cap. Current branch is `fix/chat-session-reviewable`; no push/PR is authorized.
@@ -50,4 +50,4 @@ The current checkout skips any payment step and reserves demo inventory immediat
 
 ## Next step
 
-Implement DPP-02 PDF generation/Telegram delivery and DPP-03 event-name evidence, run offline/mocked and isolated DB tests, independently verify privacy/idempotency, then prepare local key files and deploy. Do not send actual Telegram documents or perform real purchases.
+Implement DPP-03 event-name evidence, independently verify privacy/idempotency, then prepare local key files and deploy only when separately authorized. Do not send actual Telegram documents or perform real purchases.

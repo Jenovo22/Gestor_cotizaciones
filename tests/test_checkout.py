@@ -1,4 +1,3 @@
-import json
 import os
 import tempfile
 import unittest
@@ -16,20 +15,37 @@ from app.personal_data import encrypt_personal_data
 
 class DeliveryTests(unittest.TestCase):
     @patch.object(tg, "telegram")
-    def test_album_has_one_distinct_png_per_ticket(self, send):
-        tg.deliver("test", 42, "DEMO", ["code-1", "code-2", "code-3"])
-        self.assertEqual(send.call_args.args[1], "sendMediaGroup")
-        files = send.call_args.kwargs["files"]
-        media = json.loads(send.call_args.kwargs["data"]["media"])
-        self.assertEqual([item["media"] for item in media], ["attach://qr1", "attach://qr2", "attach://qr3"])
-        self.assertEqual(len({value[1] for value in files.values()}), 3)
-        self.assertTrue(all(value[1].startswith(b"\x89PNG\r\n\x1a\n") for value in files.values()))
+    def test_send_document_uses_multipart_contract(self, send):
+        tg.deliver("test", 42, b"%PDF-fake")
+        self.assertEqual(send.call_args.args[:2], ("test", "sendDocument"))
+        self.assertEqual(send.call_args.kwargs["data"], {"chat_id": 42})
+        self.assertEqual(send.call_args.kwargs["files"], {
+            "document": ("boletas-demo.pdf", b"%PDF-fake", "application/pdf")
+        })
 
     @patch.object(tg, "telegram")
-    def test_single_ticket_uses_send_photo(self, send):
-        tg.deliver("test", 42, "DEMO", ["single"])
-        self.assertEqual(send.call_args.args[1], "sendPhoto")
-        self.assertEqual(list(send.call_args.kwargs["files"]), ["photo"])
+    def test_document_over_limit_is_rejected_without_network_call(self, send):
+        with self.assertRaises(tg.TelegramRejected):
+            tg.deliver("test", 42, b"x" * (tg.MAX_DOCUMENT_BYTES + 1))
+        send.assert_not_called()
+
+    @patch.object(tg, "telegram")
+    def test_document_at_decimal_limit_is_sent(self, send):
+        document = b"x" * tg.MAX_DOCUMENT_BYTES
+        tg.deliver("test", 42, document)
+        self.assertEqual(send.call_args.kwargs["files"]["document"][1], document)
+
+    @patch.object(tg, "telegram", side_effect=tg.TelegramUncertain)
+    def test_uncertain_delivery_propagates_without_retry(self, send):
+        with self.assertRaises(tg.TelegramUncertain):
+            tg.deliver("test", 42, b"%PDF-fake")
+        send.assert_called_once()
+
+    @patch.object(tg, "telegram", side_effect=tg.TelegramRejected)
+    def test_definite_rejection_propagates_for_safe_retry(self, send):
+        with self.assertRaises(tg.TelegramRejected):
+            tg.deliver("test", 42, b"%PDF-fake")
+        send.assert_called_once()
 
 
 @unittest.skipUnless(os.getenv("TEST_CHECKOUT_DATABASE") == "1", "requires local migrated PostgreSQL")
@@ -99,6 +115,42 @@ class CheckoutUiRetryTests(unittest.TestCase):
         self.assertEqual(call.call_args.kwargs["pago_demo_confirmado"], True)
         self.assertIs(call.call_args.kwargs["datos_personales_cifrados"], envelope)
         self.assertEqual(order["datos_personales_cifrados"], envelope)
+
+
+class CheckoutPdfTextValidationTests(unittest.TestCase):
+    def test_accented_spanish_names_are_accepted(self):
+        fields = {"telefono": "+12025550123", "nombre": "José María", "apellido": "Peña-López",
+                  "cedula": "123456789"}
+        with patch.object(api, "decrypt_personal_data", return_value=fields):
+            parsed, _, identity = api.personal_fields({"datos_personales_cifrados": {}})
+        self.assertEqual(parsed["nombre"], "José María")
+        self.assertEqual(identity, "123456789")
+
+    def test_unsupported_name_is_rejected_before_reservation(self):
+        fields = {"telefono": "+12025550123", "nombre": "Ana🙂", "apellido": "Pérez",
+                  "cedula": "123456789"}
+        body = {"pago_demo_confirmado": True, "datos_personales_cifrados": {}}
+        with patch.object(api, "bot_config", return_value=("123:mock", "MockCheckoutBot")), \
+                patch.object(api, "connect", return_value=nullcontext(object())), \
+                patch.object(api, "authorized", return_value={"codigo_reserva": None, "vencida": False,
+                                                                "chat_verificado": 42}), \
+                patch.object(api, "decrypt_personal_data", return_value=fields), \
+                patch.object(api, "reserve") as reserve:
+            with self.assertRaisesRegex(api.CheckoutError, "no compatibles con el PDF"):
+                api.confirm(body)
+        reserve.assert_not_called()
+
+    def test_unsupported_catalog_text_is_rejected_before_stock_mutation(self):
+        quote = {"cantidad": 1, "evento_id": "DEMO-001", "localidad": "General", "subtotal": 100}
+        item = {"nombre_evento": "Festival🙂", "fecha_hora": None, "recinto": "Teatro",
+                "precio_base": 100, "aforo_disponible": 10}
+        db = unittest.mock.Mock()
+        db.execute.side_effect = [unittest.mock.Mock(fetchone=unittest.mock.Mock(return_value=quote)),
+                                  unittest.mock.Mock(fetchone=unittest.mock.Mock(return_value=item))]
+        with self.assertRaisesRegex(api.CheckoutError, "selección contiene caracteres"):
+            api.reserve(db, {"cotizacion_id": "quote", "id": "purchase", "chat_verificado": 42},
+                        "Ana Pérez", "hmac")
+        self.assertEqual(db.execute.call_count, 2)
 
 
 if __name__ == "__main__":

@@ -13,12 +13,13 @@ El dashboard muestra las respuestas, los resultados del catálogo y el desglose 
 ## Comprar boletas de demostración
 
 1. Configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_BOT_USERNAME` en el `.env` local con un bot de BotFather dedicado a BoletoAI. El bot debe usar polling, sin webhook ni otro consumidor de `getUpdates`.
-2. Aplica la migración con `./scripts/db_migrate.sh`, inicia `docker compose up -d --build checkout app` y, si aún no está publicado, ejecuta `bash scripts/publish_checkout.sh`.
-3. Abre **Comprar boletas de demostración**. Elige localidad, cantidad (1 a 6) y tu propio número internacional.
-4. Abre el bot y pulsa **Iniciar**. En el dashboard pulsa **Verificar Telegram** para que el bot solicite tu contacto; compártelo y vuelve a pulsar **Verificar Telegram**.
-5. Ingresa el titular y confirma. Telegram recibe un PNG por boleta; para dos o más, se entregan en un álbum. Si Telegram rechaza el envío, puedes reintentarlo sin volver a descontar cupos.
+2. Genera una sola vez las claves locales de cifrado con `.venv/bin/python scripts/generate_personal_data_keys.py`. El script crea `.local/secrets/`; no subas esos archivos ni los imprimas.
+3. Aplica la migración con `./scripts/db_migrate.sh` e inicia `BOLETOAI_CHECKOUT_UID="$(id -u)" docker compose up -d --build checkout app`. Si aún no está publicado, ejecuta `bash scripts/publish_checkout.sh`.
+4. Abre **Comprar boletas de demostración**. Elige localidad, cantidad (1 a 6) y tu propio número internacional.
+5. Abre el bot y pulsa **Iniciar**. En el dashboard pulsa **Verificar Telegram** para que el bot solicite tu contacto; compártelo y vuelve a pulsar **Verificar Telegram**.
+6. Ingresa nombre, apellido y cédula; confirma explícitamente la simulación sin cobro. Luego de autorizarla, Telegram recibe un único PDF con una página por boleta, cada una con su código y QR distinto. Si Telegram rechaza el envío, puedes reintentarlo sin volver a descontar cupos; si el resultado es incierto, no se reenvía automáticamente.
 
-La compra demo no cobra dinero. La confirmación y el envío se gestionan fuera del agente. No se guarda el número en claro; se guarda un hash autenticado para la comparación con el contacto.
+La compra demo no cobra dinero. El PDF marca cada boleta como demostración y no pagada; cada QR contiene únicamente su código opaco. La confirmación y el envío se gestionan fuera del agente. No se guarda el número ni la cédula en claro; se guarda un hash autenticado para la comparación con el contacto y, hasta la entrega, un HMAC de cédula para validar reintentos.
 
 ## Verificación local
 

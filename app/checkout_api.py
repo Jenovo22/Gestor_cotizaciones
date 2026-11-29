@@ -18,6 +18,7 @@ from starlette.routing import Route
 
 from app.chat_attestation import signing_key, verify_turn
 from app.personal_data import decrypt_personal_data
+from app.ticket_pdf import render_ticket_pdf, supports_pdf_text
 from app.telegram_checkout import TelegramRejected, TelegramUncertain, deliver, phone_digits, telegram
 
 
@@ -53,6 +54,8 @@ def personal_fields(body):
         value = fields[key]
         if not isinstance(value, str) or not 1 <= len(value.strip()) <= 60 or not any(char.isalpha() for char in value):
             raise CheckoutError("El nombre y apellido deben ser válidos.")
+        if not supports_pdf_text(value.strip()):
+            raise CheckoutError("El nombre y apellido contienen caracteres no compatibles con el PDF.")
     identity = fields["cedula"]
     if not isinstance(identity, str) or not re.fullmatch(r"[0-9]{5,20}", identity.strip()):
         raise CheckoutError("La cédula debe contener entre 5 y 20 dígitos.")
@@ -161,6 +164,9 @@ def reserve(db, order, name, identity_hash):
                         FOR SHARE OF e FOR UPDATE OF l""", (quote["evento_id"], quote["localidad"])).fetchone()
     if not item or item["aforo_disponible"] < qty or item["precio_base"] * qty != quote["subtotal"]:
         raise CheckoutError("Cambió el precio o la disponibilidad. Prepara una nueva compra.")
+    if not all(supports_pdf_text(value) for value in
+               (item["nombre_evento"], item["recinto"], quote["localidad"])):
+        raise CheckoutError("La selección contiene caracteres no compatibles con el PDF.")
     # The legacy reservation code has a four-character suffix; retry collisions without rolling back the checkout.
     while True:
         code = db.execute("SELECT 'BOL-' || to_char(now() AT TIME ZONE 'America/Bogota', 'YYYYMMDD') || '-' || %s AS code",
@@ -181,7 +187,7 @@ def reserve(db, order, name, identity_hash):
     db.execute("INSERT INTO boletas_demo (reserva,numero) SELECT %s, generate_series(1,%s)", (code, qty))
     db.execute("INSERT INTO notificaciones (codigo_reserva,destinatario_chat_id) VALUES (%s,%s)", (code, order["chat_verificado"]))
     db.execute("UPDATE compras_demo SET codigo_reserva=%s WHERE id=%s", (code, order["id"]))
-    return code
+    return code, item, quote["localidad"]
 
 
 def confirm(body):
@@ -197,8 +203,16 @@ def confirm(body):
         if not code:
             if order["vencida"] or not order["chat_verificado"]:
                 raise CheckoutError("Verifica Telegram antes de confirmar y comprueba que la compra no haya vencido.")
-            code = reserve(db, order, full_name, identity_hash)
+            code, event, locality = reserve(db, order, full_name, identity_hash)
         else:
+            snapshot = db.execute("""SELECT evento_nombre_snapshot AS nombre_evento,
+                                           fecha_evento_snapshot AS fecha_hora,
+                                           recinto_snapshot AS recinto, localidad_snapshot AS localidad
+                                    FROM reservas WHERE codigo_reserva=%s""", (code,)).fetchone()
+            if not snapshot:
+                raise CheckoutError("Los datos no coinciden con la compra ya registrada.")
+            event = snapshot
+            locality = snapshot["localidad"]
             saved = db.execute("SELECT cedula_hmac FROM reservas WHERE codigo_reserva=%s", (code,)).fetchone()
             if not saved:
                 raise CheckoutError("Los datos no coinciden con la compra ya registrada.")
@@ -213,17 +227,27 @@ def confirm(body):
                                 WHERE codigo_reserva=%s AND estado IN ('PENDIENTE','FALLIDO') RETURNING destinatario_chat_id""",
                              (code,)).fetchone()
         codes = [str(row["codigo"]) for row in db.execute("SELECT codigo FROM boletas_demo WHERE reserva=%s ORDER BY numero", (code,))]
+        ticket_data = {"tickets": codes, "first_name": fields["nombre"].strip(),
+                       "last_name": fields["apellido"].strip(), "national_id": identity,
+                       "event_name": event["nombre_evento"], "event_date": event["fecha_hora"],
+                       "venue": event["recinto"], "locality": locality}
         state = db.execute("SELECT estado FROM notificaciones WHERE codigo_reserva=%s", (code,)).fetchone()["estado"]
 
     if claimed:
         try:
-            deliver(token, claimed["destinatario_chat_id"], code, codes)
-            state = "ENVIADO"
-        except TelegramRejected:
+            pdf = render_ticket_pdf(**ticket_data)
+        except Exception:
+            # A local rendering failure is definite: no document was submitted to Telegram.
             state = "FALLIDO"
-        except TelegramUncertain:
-            # The provider may have accepted the media. Do not automatically duplicate it.
-            state = "ENVIANDO"
+        else:
+            try:
+                deliver(token, claimed["destinatario_chat_id"], pdf)
+                state = "ENVIADO"
+            except TelegramRejected:
+                state = "FALLIDO"
+            except TelegramUncertain:
+                # The provider may have accepted the media. Do not automatically duplicate it.
+                state = "ENVIANDO"
         with connect() as db:
             db.execute("UPDATE notificaciones SET estado=%s, fecha_envio=CASE WHEN %s='ENVIADO' THEN now() END WHERE codigo_reserva=%s",
                        (state, state, code))

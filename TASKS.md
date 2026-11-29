@@ -15,5 +15,6 @@ Estados basados en evidencia del entorno; no equivalen a criterios de aceptació
 | T-09 | Calidad | Pendiente | T-04 a T-08 | Suite y persistencia documentadas con resultados reales | Unitarias, integración, E2E |
 | T-10 | Entrega | Pendiente | T-09 | README, presentación, guion y revisión de seguridad | Arranque limpio y checklist de aceptación |
 | DPP-01 | Compra demo cifrada | Implementado; pendiente verificación del padre | T-06/T-07 | Confirmación simulada sin cobro, datos personales cifrados y validación en checkout | Suite unitaria y base aislada aún por ejecutar en esta unidad |
+| DPP-02 | PDF demo y envío Telegram | Implementado localmente; pendiente verificación | DPP-01 | PDF en memoria, una página/QR por boleta y entrega única con reintento seguro | Pruebas unitarias PDF/multipart; suite completa pendiente |
 
 No se asignan responsables nominales porque el equipo no los indicó. T-02/T-03 se completaron antes de abrir este plan; T-01 y T-04 se completaron antes de T-05.
