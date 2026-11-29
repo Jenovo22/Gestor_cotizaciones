@@ -36,7 +36,7 @@ Quotes are currently displayed in the dashboard, but there is no action to send 
 ## Verification and progress
 
 - Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; isolated PostgreSQL harness: `bash scripts/db_test_isolated.sh`. New SQL behavior must have numbered transactional migration and test coverage.
-- TQD-01–03 are committed as `39c64a2` and parent-tested/independently reviewed with no blockers. Full unittest suite ran 49 tests: 48 passed, 1 existing database integration test skipped. Isolated PostgreSQL harness passed all migrations and SQL tests including `tqd01_quote_delivery.sql`; checkout JSON/Code-node JavaScript, shell syntax and `git diff --check` passed. No live Telegram/provider request or non-isolated database write was made.
+- TQD-01–03 are committed as `39c64a2` and parent-tested/independently reviewed with no blockers. Migration 008 was applied and the checkout workflow was reimported/published locally; it is active with its credential binding preserved. Full unittest suite ran 49 tests: 48 passed, 1 existing database integration test skipped. Isolated PostgreSQL harness passed all migrations and SQL tests including `tqd01_quote_delivery.sql`; checkout JSON/Code-node JavaScript, shell syntax and `git diff --check` passed. No live Telegram/provider request or non-isolated database write was made.
 - Mock all Telegram methods. No live Telegram send or quote delivery without a separate explicit authorization.
 - TDD is not configured. Route is delegated direct implementation because work crosses chat UI/state, n8n checkout contract, API, Telegram update polling, migration and tests. Single writer, no parallel writers.
 - Delivery strategy `ask-on-risk`; current staged work unit is 468 authored changed lines (advisory, not a cap). User selected chain strategy `stacked-to-main` if PRs are later authorized; no push/PR is authorized now. Current branch: `fix/chat-session-reviewable`.
@@ -44,4 +44,4 @@ Quotes are currently displayed in the dashboard, but there is no action to send 
 
 ## Next step
 
-Deploy the quote-delivery workflow locally and verify health; keep live Telegram delivery unauthorized unless explicitly requested.
+Quote-delivery workflow is deployed locally and healthy. Do not send a live quote until the user explicitly requests a test; dashboard: `http://localhost:8501`.
