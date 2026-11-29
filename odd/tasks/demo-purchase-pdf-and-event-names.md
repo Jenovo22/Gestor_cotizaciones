@@ -24,6 +24,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 - [x] DPP-02 — Generate a multipage PDF with one unique QR per ticket and deliver it via Telegram `sendDocument`; preserve idempotency and safe retry behavior. Commit `4dcda06`; tests and independent review passed. No real Telegram delivery was attempted.
 - [x] DPP-03 — Return seeded `nombre_evento` and other user-facing catalog fields to the chat evidence/dashboard while preserving event IDs as internal keys. Commit `d114481`; names are synthetic and retain their `(DEMO)` label; IDs remain stable.
 - [x] DPP-04 — Add safe checkout-workflow update support, preserving its header credential and encrypted-data contract. Require exactly one named credential and fail closed if workflow ID/name or credential ID differs. Core commit `ba61b38`; export-capture fix commit `cd3208d`; checkout workflow update, publish, and restart succeeded locally.
+- [ ] DPP-05 — Chat purchase requests now direct users to **Comprar boletas de demostración**, explain the no-charge synthetic demo, and keep all purchase operations outside the AI Agent. Offline contract regression covers wording, prompt parity, and tool boundaries; pending local commit and republish.
 
 ## Local deployment status
 
@@ -41,6 +42,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 - Raw personal fields are encrypted before n8n; raw national ID is never logged or persisted and is decrypted only in checkout to create/send the PDF. A keyed HMAC fingerprint may be retained only to validate the same ID on delivery retry; the private key is not mounted into n8n.
 - Open-ended event discovery displays the descriptive seeded synthetic event name (with its `(DEMO)` label) instead of `DEMO-00x`; IDs and all quote/reservation references remain unchanged.
 - No real-payment provider integration, live payment, or unmocked Telegram delivery is added.
+- Purchase intent in chat must direct the user to the existing checkout form; the AI Agent must not create/confirm purchases itself. The checkout form remains clearly labeled demo/sin cobro.
 - The existing published checkout workflow must be updateable from `n8n/checkout.json` without recreating it, losing its credential binding, exposing credential values, or changing its stable workflow ID.
 
 ## Verification and progress
@@ -51,6 +53,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 - Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; one checkout database test is skipped unless its local fixture is enabled.
 - Focused database regression: `bash scripts/db_test_isolated.sh`; add migration `007` and transactional SQL tests only if a schema change is needed.
 - DPP-02 offline tests cover PDF bytes/pages, unique opaque QR inputs, accented/long names, early rejection of unsupported font characters, the decimal Telegram size boundary, multipart `sendDocument`, and rejected/uncertain delivery classifications. Full suite passed 34 tests, 1 existing PostgreSQL integration test skipped. The existing optional PostgreSQL regression covers same-ticket retry/no double reservation; live Telegram is not tested.
+- DPP-05 verification: `.venv/bin/python -m unittest discover -s tests -v` — 39 passed, 1 existing PostgreSQL integration test skipped; `node tests/test_workflow_quote_fallback.js` — passed; JSON parsing and embedded prompt parity — passed; `git diff --check` — passed. No live provider, database, Telegram, payment, or purchase operation was run.
 - Do not use `.env` values in output. Do not run actual Telegram or payment-provider requests.
 - Route: delegated direct implementation; understanding/writing crosses `app/checkout_ui.py`, `app/checkout_api.py`, `app/telegram_checkout.py`, asymmetric-key helper/setup, DB migration/tests, n8n checkout workflow, dashboard evidence, SPEC/PLAN/TASKS, and docs. Single writer; no parallel writers.
 - DPP-04 route: delegated direct writer for the checkout publisher and offline credential-preservation test; update mode must be explicit and name/ID conflicts must fail closed.
@@ -62,4 +65,4 @@ The current checkout skips any payment step and reserves demo inventory immediat
 
 ## Next step
 
-The demo purchase/PDF flow is deployed locally. The user can review it at `http://localhost:8501`; no actual Telegram document or payment was sent, and live ticket delivery remains untested. Engram mirror is pending; this document remains authoritative meanwhile.
+The user authorized the chat handoff correction. DPP-05 code/tests are local; commit and republish are pending. Dashboard: `http://localhost:8501`; no actual Telegram document or payment has been sent. Engram mirror is pending; this document remains authoritative meanwhile.

@@ -27,6 +27,20 @@ class WorkflowContractTests(unittest.TestCase):
             PROMPT_PATH.read_text(encoding="utf-8").strip(),
         )
 
+    def test_purchase_chat_handoff_is_demo_only_and_agent_has_no_purchase_tool(self):
+        prompt = PROMPT_PATH.read_text(encoding="utf-8")
+        self.assertIn("no puedes registrar compras desde el chat", prompt)
+        self.assertIn("Comprar boletas de demostración", prompt)
+        self.assertIn("demostración sin cobro y no una venta real", prompt)
+        self.assertNotIn("canal oficial", prompt.lower())
+        tool_names = {
+            name for name, connections in self.workflow["connections"].items()
+            if any(edge["node"] == "BoletoAI Agent"
+                   for branch in connections.get("ai_tool", []) for edge in branch)
+        }
+        self.assertFalse(tool_names & {"Registrar compra", "Confirmar pago", "Reservar boletas"})
+        self.assertEqual(tool_names, {"consultar_catalogo_eventos"})
+
     def test_webhook_contract_and_auth_validation_exist(self):
         webhook = self.nodes["Webhook BoletoAI"]
         self.assertEqual(webhook["parameters"]["httpMethod"], "POST")
