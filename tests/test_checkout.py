@@ -117,6 +117,16 @@ class CheckoutUiRetryTests(unittest.TestCase):
         self.assertEqual(order["datos_personales_cifrados"], envelope)
 
 
+class PurchaseScopeDisabledTests(unittest.TestCase):
+    def test_purchase_actions_fail_closed_before_database_or_telegram(self):
+        with patch.object(api, "connect") as connect, patch.object(api, "poll") as poll:
+            for action in ("preparar", "estado", "confirmar"):
+                with self.subTest(action=action), self.assertRaisesRegex(api.CheckoutError, "no están habilitadas"):
+                    api.dispatch({"accion": action})
+        connect.assert_not_called()
+        poll.assert_not_called()
+
+
 class CheckoutPdfTextValidationTests(unittest.TestCase):
     def test_accented_spanish_names_are_accepted(self):
         fields = {"telefono": "+12025550123", "nombre": "José María", "apellido": "Peña-López",

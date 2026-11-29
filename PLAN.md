@@ -4,11 +4,10 @@
 
 ```text
 Navegador → Streamlit (8501) → webhook autenticado n8n (5678)
-                                  ├─ AI Agent → OpenRouter
+                                   ├─ AI Agent → OpenRouter → tools de catálogo/cotización/entrega de cotización
                                   ├─ memoria de sesión → PostgreSQL
                                   └─ herramientas acotadas → PostgreSQL BoletoAI
-PostgreSQL → rama determinista de confirmación → outbox → n8n → renderer QR/PDF → Telegram
-Streamlit → checkout autenticado → intención de cotización → /start privado → checkout → Telegram sendMessage
+AI Agent → checkout autenticado → intención de cotización → /start privado → polling por tool de estado → checkout → Telegram sendMessage
 ```
 
 Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, memoria, herramientas y notificaciones. PostgreSQL separa la base de metadatos de n8n de `boletoai`, que contiene el dominio. La aplicación solo utiliza datos sintéticos hasta nueva decisión.
@@ -23,31 +22,31 @@ Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, 
 | Permisos de herramientas | Rol de grupo `boletoai_tools` sin LOGIN; `boletoai_tools_login` solo hereda EXECUTE de búsqueda/cotización `SECURITY DEFINER` con `search_path` fijo. No tiene DML ni SELECT directo sobre las tablas. |
 | Dinero | COP entero; redondeo por componente con `round(numeric)` de PostgreSQL; fórmula de SPEC. |
 | Cotización | Persistida, ligada a sesión y con vigencia técnica propuesta de 15 minutos; no retiene aforo. |
-| Confirmación | Rama fuera del agente; función SQL transaccional futura con bloqueo de localidad, validación y clave idempotente. |
+| Alcance activo | Solo catálogo, cotización y entrega optativa de cotización. Compras, reservas, pagos, tickets y cambios de aforo quedan desactivados, con código/datos históricos preservados. |
 | Credenciales | `.env` local ignorado; credenciales de proveedor/DB se configuran en n8n y no se exportan en JSON. |
-| Datos personales | Streamlit cifra los campos con AES-GCM + RSA-OAEP antes de n8n; la clave privada solo está montada en checkout. Cédula nunca en claro en DB; HMAC temporal se borra tras entrega exitosa. |
-| Compra demo | Simulación explícita sin cobro/proveedor; checkout exige `pago_demo_confirmado=true` y datos personales cifrados. |
-| Entrega de cotización | Acciones autenticadas `preparar_entrega_cotizacion` / `estado_entrega_cotizacion`; token de un uso hasheado y limitado por expiración de la cotización. Solo `chat_id` privado del `/start` es destinatario; sin PII/teléfono, reserva o herramienta de agente. |
+| Datos personales históricos | El cifrado de compra permanece en el código legado, pero no forma parte del contrato ni flujo activo de cotizaciones. |
+| Entrega de cotización | El AI Agent invoca dos HTTP tools restringidas, con acción fija y solo `cotizacion_id` del modelo; sesión de contexto validado. Checkout crea enlace solo a pedido explícito y envía después de Start privado y posterior polling desde “ya inicié”. Sin teléfono, destino o mensaje controlados por el modelo. |
+| Resultado Telegram en UI | El formateador expone estado/enlace validados desde observaciones reales de tools; Streamlit solo presenta el enlace devuelto y no inicia envíos. |
 | Reintento de cotización | Intención atómica por entrega. `FAILED` definitiva permite intención nueva si la cotización vive; `UNCERTAIN` no se reenvía automáticamente. |
 | Claves de compra | Tras instalar requirements, generar una sola vez con `.venv/bin/python scripts/generate_personal_data_keys.py`; script no sobrescribe y guarda privada/HMAC en `.local/secrets` con permisos restringidos. Iniciar Compose como `BOLETOAI_CHECKOUT_UID="$(id -u)" docker compose up -d` para que checkout lea la clave privada montada 0600 como el propietario host. No ejecutar automáticamente ni durante pruebas de esta tarea. |
 | Despliegue | Compose local, puertos enlazados a loopback; evitar `latest` y no usar configuración Codespaces. |
 
 ## Límites de seguridad
 
-- El LLM recibe únicamente resultados acotados y no tiene permisos de escritura sobre reservas.
+- El LLM recibe resultados acotados; sus únicas escrituras habilitadas son las cotizaciones exactas autorizadas por función SQL. No tiene acceso a reservas ni mutación de aforo.
 - Checkout verifica y consume la atestación de un turno; n8n recibe solo el UUID autorizado y el mensaje, nunca el HMAC/nonce. El webhook n8n permanece local-only detrás del gateway.
-- El renderer acepta un snapshot confirmado y no decide precio ni registra reservas.
+- El renderer QR/PDF pertenece a la implementación histórica y no se activa en el alcance actual.
 - El chat_id de Telegram se obtiene solo de un vínculo verificado; nunca del navegador.
 - Credenciales, tokens y datos personales no aparecen en workflows JSON, fixtures ni evidencia.
-- El workflow de compra valida y reenvía solamente el sobre cifrado; no se conecta al AI Agent y deshabilita la retención de progreso/ejecuciones.
+- El workflow de compra permanece fuera del agente y sus acciones de preparación/confirmación se rechazan por contrato. No eliminar los registros históricos ni el código latente.
 - La intención de entrega conserva FK compuesta a cotización/sesión, hash del token, expiración acotada y metadatos de consumo/chat/estado. Start reclama `PENDING` en transacción antes de contactar Telegram; el contenido se reconstruye desde tablas persistidas. Un timeout/resultado ambiguo queda `UNCERTAIN`.
 
 ## Verificación
 
-- SQL: migraciones, seed repetible, restricciones, aislamiento de permisos, fixture 250272 COP, cupo e idempotencia.
-- Python: unit tests del cliente HTTP/serialización y del render QR/PDF; no simular éxito de servicios externos como integración real.
-- n8n: importar JSON sin IDs de credenciales, configurar credenciales manualmente y probar webhook de producción en local.
-- E2E: dos sesiones, errores del LLM, búsqueda sin coincidencias, solicitud de reserva por chat, concurrencia del último cupo, reintento y fallo Telegram.
+- SQL: migraciones, seed repetible, permisos acotados, fixture 250272 COP, aislamiento de cotización y entrega.
+- Python: pruebas unitarias, mocks de Telegram, rechazo de acciones de compra y harness PostgreSQL aislado; no simular éxito externo como integración real.
+- n8n: validar conexiones AI Tool, campos cerrados y credencial en fixtures sintéticos; no importar ni publicar durante este cambio.
+- Flujo: descubrimiento sin nombre de evento, cotización única explícita, intención de envío, Start privado y posterior polling; verificar expiración, replay y sesiones cruzadas sin compras ni stock writes.
 
 ## Dependencias y estado
 

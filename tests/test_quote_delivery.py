@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app import checkout_api as api
 from app import telegram_checkout as telegram
@@ -63,6 +63,23 @@ class QuoteDeliveryUnitTests(unittest.TestCase):
         }})
         db.execute.assert_not_called()
 
+    @patch.object(api, "telegram")
+    def test_quote_only_poll_ignores_purchase_start_and_contact(self, send):
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = None
+        sender_chat = {"from": {"id": 42}, "chat": {"id": 42, "type": "private"}}
+
+        api.process_update(db, "mock-token", {"message": {
+            **sender_chat, "text": "/start " + "B" * 32,
+        }}, quote_only=True)
+        api.process_update(db, "mock-token", {"message": {
+            **sender_chat, "contact": {"user_id": 42, "phone_number": "12025550123"},
+        }}, quote_only=True)
+
+        self.assertEqual(db.execute.call_count, 1)  # Only the quote-token lookup ran.
+        self.assertIn("quote_delivery_intents", db.execute.call_args.args[0])
+        send.assert_not_called()
+
     @patch.object(api, "claim_quote_delivery")
     def test_valid_private_start_claims_intent_for_that_chat_only(self, claim):
         db = Mock()
@@ -99,6 +116,57 @@ class QuoteDeliveryUnitTests(unittest.TestCase):
         connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = None
         with self.assertRaises(api.CheckoutError):
             api.prepare_quote_delivery({"session_id": str(uuid4()), "cotizacion_id": str(uuid4())})
+
+    @patch.object(api, "poll")
+    @patch.object(api, "bot_config", return_value=("123:mock", "MockBot"))
+    @patch.object(api, "connect")
+    def test_valid_pending_status_polls_and_returns_post_poll_state(self, connect, bot_config, poll):
+        session_id, quote_id = str(uuid4()), str(uuid4())
+        db = connect.return_value.__enter__.return_value
+        db.execute.side_effect = [
+            Mock(fetchone=Mock(return_value={"status": "PENDING", "expired": False})),
+            Mock(fetchone=Mock(return_value={"status": "SENT", "expired": False})),
+        ]
+        result = api.quote_delivery_status({"session_id": session_id, "cotizacion_id": quote_id})
+        poll.assert_called_once_with("123:mock", quote_only=True)
+        self.assertEqual(result, {"estado": "SENT"})
+        self.assertEqual(db.execute.call_count, 2)
+        self.assertEqual(db.execute.call_args.args[1], (UUID(session_id), UUID(quote_id)))
+
+    @patch.object(api, "poll")
+    @patch.object(api, "connect")
+    def test_terminal_statuses_return_without_global_poll(self, connect, poll):
+        db = connect.return_value.__enter__.return_value
+        for status in ("SENT", "FAILED", "UNCERTAIN", "SENDING"):
+            with self.subTest(status=status):
+                db.execute.return_value.fetchone.return_value = {"status": status, "expired": False}
+                result = api.quote_delivery_status({"session_id": str(uuid4()), "cotizacion_id": str(uuid4())})
+                self.assertEqual(result, {"estado": status})
+        poll.assert_not_called()
+
+    @patch.object(api, "poll")
+    @patch.object(api, "connect")
+    def test_expired_pending_status_returns_expired_without_poll(self, connect, poll):
+        connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = {
+            "status": "PENDING", "expired": True,
+        }
+        result = api.quote_delivery_status({"session_id": str(uuid4()), "cotizacion_id": str(uuid4())})
+        self.assertEqual(result, {"estado": "EXPIRED"})
+        poll.assert_not_called()
+
+    @patch.object(api, "poll")
+    def test_status_rejects_invalid_quote_ids_before_polling(self, poll):
+        with self.assertRaises(api.CheckoutError):
+            api.quote_delivery_status({"session_id": "bad", "cotizacion_id": "bad"})
+        poll.assert_not_called()
+
+    @patch.object(api, "poll")
+    @patch.object(api, "connect")
+    def test_status_does_not_poll_without_owned_delivery_intent(self, connect, poll):
+        connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = None
+        with self.assertRaisesRegex(api.CheckoutError, "No hay una entrega iniciada"):
+            api.quote_delivery_status({"session_id": str(uuid4()), "cotizacion_id": str(uuid4())})
+        poll.assert_not_called()
 
 
 if __name__ == "__main__":

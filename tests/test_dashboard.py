@@ -61,27 +61,16 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
 
     @patch.dict("os.environ", {"N8N_WEBHOOK_SECRET": "test-key", "BOLETOAI_CHAT_SIGNING_KEY": SIGNING_KEY})
-    @patch("app.checkout_ui.call_checkout", return_value={"intent_id": "intent-1", "enlace": "https://t.me/MockBot?start=abcdefghijklmnopqrstuvwxyz123456", "estado": "PENDING"})
-    @patch("app.webhook.send_message")
-    def test_quote_delivery_button_creates_link_and_new_chat_clears_intent(self, send_message, checkout):
-        send_message.return_value = {
-            "status": "ok", "session_id": "session", "respuesta": "Cotización disponible.",
-            "propuesta_reserva": {"cotizacion_id": "quote-123", "total_pagar": 250272, "vence_en": "2030-01-01T00:00:00Z"},
-        }
+    def test_purchase_form_and_dashboard_quote_delivery_controls_are_hidden(self):
         view = AppTest.from_file(str(DASHBOARD)).run()
-        view.chat_input[0].set_value("Envíamela por Telegram").run()
         self.assertFalse(view.exception)
-        self.assertTrue(any(button.label == "Enviar cotización por Telegram" for button in view.button))
-        button = next(button for button in view.button if button.label == "Enviar cotización por Telegram")
-        button.click().run()
-        checkout.assert_called_once_with("test-key", "preparar_entrega_cotizacion",
-                                         session_id=view.session_state["chat_session_id"], cotizacion_id="quote-123")
-        self.assertTrue(view.session_state["quote_delivery_by_quote"]["quote-123"]["enlace"].startswith("https://t.me/"))
-        self.assertIn("quote-123", view.session_state["quote_delivery_by_quote"])
-        old_session = view.session_state["chat_session_id"]
-        view.sidebar.button[0].click().run()
-        self.assertNotEqual(view.session_state["chat_session_id"], old_session)
-        self.assertNotIn("quote_delivery_by_quote", view.session_state)
+        source = DASHBOARD.read_text(encoding="utf-8")
+        self.assertNotIn("render_checkout", source)
+        self.assertNotIn("render_quote_delivery", source)
+        self.assertIn('data.get("resultado_entrega_cotizacion")', source)
+        self.assertIn('st.link_button("Abrir Telegram y pulsar Start", link)', source)
+        labels = [button.label for button in view.button]
+        self.assertFalse(any("comprar" in label.lower() or "telegram" in label.lower() for label in labels))
     @patch("app.webhook.requests.post")
     def test_client_rejects_response_from_another_session(self, post):
         post.return_value.status_code = 200

@@ -27,11 +27,11 @@ class WorkflowContractTests(unittest.TestCase):
             PROMPT_PATH.read_text(encoding="utf-8").strip(),
         )
 
-    def test_purchase_chat_handoff_is_demo_only_and_agent_has_no_purchase_tool(self):
+    def test_purchase_chat_says_scope_inactive_and_agent_has_no_purchase_tool(self):
         prompt = PROMPT_PATH.read_text(encoding="utf-8")
-        self.assertIn("no puedes registrar compras desde el chat", prompt)
-        self.assertIn("Comprar boletas de demostración", prompt)
-        self.assertIn("demostración sin cobro y no una venta real", prompt)
+        self.assertIn("esas funciones no están activas", prompt)
+        self.assertIn("cotizaciones son datos sintéticos", prompt)
+        self.assertIn("ya inicié", prompt)
         self.assertNotIn("canal oficial", prompt.lower())
         tool_names = {
             name for name, connections in self.workflow["connections"].items()
@@ -39,7 +39,8 @@ class WorkflowContractTests(unittest.TestCase):
                    for branch in connections.get("ai_tool", []) for edge in branch)
         }
         self.assertFalse(tool_names & {"Registrar compra", "Confirmar pago", "Reservar boletas"})
-        self.assertEqual(tool_names, {"consultar_catalogo_eventos"})
+        self.assertEqual(tool_names, {"consultar_catalogo_eventos", "calcular_cotizacion_exacta",
+                                      "preparar_entrega_cotizacion", "estado_entrega_cotizacion"})
 
     def test_webhook_contract_and_auth_validation_exist(self):
         webhook = self.nodes["Webhook BoletoAI"]
@@ -90,20 +91,18 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("$('Validar contrato').first().json.session_id", quote["options"]["queryReplacement"])
         self.assertNotRegex(catalog["query"], r"(?i)\b(insert|update|delete|drop)\b")
         self.assertNotRegex(quote["query"], r"(?i)\b(insert|update|delete|drop)\b")
-        self.assertEqual(self.workflow["connections"]["calcular_cotizacion_exacta"]["ai_tool"], [])
-        self.assertEqual(self.nodes["Calcular cotización determinista"]["type"], "n8n-nodes-base.postgres")
-        self.assertIn("public.calcular_cotizacion_exacta", self.nodes["Calcular cotización determinista"]["parameters"]["query"])
+        self.assertEqual(self.workflow["connections"]["calcular_cotizacion_exacta"]["ai_tool"][0][0]["node"], "BoletoAI Agent")
 
-    def test_offline_deterministic_quote_fallback_and_credential_merge(self):
+    def test_offline_agent_quote_orchestration_and_credential_merge(self):
         result = subprocess.run(
-            ["node", str(ROOT / "tests" / "test_workflow_quote_fallback.js")],
+            ["node", str(ROOT / "tests" / "test_workflow_agent_orchestration.js")],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("workflow quote fallback tests passed", result.stdout)
+        self.assertIn("workflow Agent quote orchestration tests passed", result.stdout)
 
     def test_export_has_no_instance_credentials_and_is_inactive(self):
         self.assertFalse(self.workflow["active"])
@@ -120,9 +119,10 @@ class WorkflowContractTests(unittest.TestCase):
         nodes = {node["name"]: node for node in checkout["nodes"]}
         self.assertFalse(checkout["active"])
         code = nodes["Validar contrato de compra"]["parameters"]["jsCode"]
-        self.assertIn("datos_personales_cifrados", code)
-        self.assertIn("pago_demo_confirmado !== true", code)
-        self.assertIn("hasPlaintextPersonalKey", code)
+        self.assertIn("preparar_entrega_cotizacion", code)
+        self.assertIn("estado_entrega_cotizacion", code)
+        self.assertNotIn("'preparar'", code)
+        self.assertNotIn("'confirmar'", code)
         self.assertEqual(checkout["connections"]["Webhook compra demo"]["main"][0][0]["node"],
                          "Validar contrato de compra")
         self.assertNotRegex(json.dumps(checkout), r"(?i)private[-_]key|cedula_hmac|BOLETOAI_CEDULA_HMAC_KEY")
@@ -134,8 +134,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("preparar_entrega_cotizacion", validator)
         self.assertIn("estado_entrega_cotizacion", validator)
         self.assertIn("Object.keys(body).some", validator)
-        self.assertIn("phone_number", validator)
-        self.assertNotRegex(json.dumps(self.workflow["connections"]), r"preparar_entrega_cotizacion|estado_entrega_cotizacion|sendMessage")
+        self.assertIn("Object.keys(body).some", validator)
+        self.assertNotIn("sendMessage", json.dumps(self.workflow["connections"]))
+        self.assertIn("preparar_entrega_cotizacion", json.dumps(self.workflow["connections"]))
+        self.assertIn("estado_entrega_cotizacion", json.dumps(self.workflow["connections"]))
         self.assertNotRegex(json.dumps(checkout), r"(?i)(telegram[_-]?bot[_-]?token|123:[A-Za-z0-9_-]+)")
 
     def test_checkout_update_merge_preserves_only_required_credential_bindings_offline(self):
@@ -328,7 +330,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(paths["Validar contrato"], [["BoletoAI Agent"]])
         self.assertEqual([name for name, branches in paths.items() if any("BoletoAI Agent" in b for b in branches)],
                          ["Validar contrato"])
-        self.assertIn("Responder webhook", json.dumps(connections["Formatear respuesta API"]))
+        self.assertEqual(connections["Formatear respuesta API"]["main"][0][0]["node"],
+                         "Adjuntar resultado de entrega")
+        self.assertIn("Responder webhook", json.dumps(connections["Adjuntar resultado de entrega"]))
         self.assertIn("Responder webhook", json.dumps(connections["Preparar respuesta de error"]))
 
 

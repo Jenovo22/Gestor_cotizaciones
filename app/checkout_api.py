@@ -98,7 +98,7 @@ def prepare(body):
             "total": quote["total_pagar"], "cantidad": quantity}
 
 
-def process_update(db, token, update):
+def process_update(db, token, update, *, quote_only=False):
     message = update.get("message") or {}
     sender, chat = message.get("from", {}), message.get("chat", {})
     chat_id = chat.get("id")
@@ -115,6 +115,8 @@ def process_update(db, token, update):
         if quote_delivery:
             claim_quote_delivery(db, token, quote_delivery, chat_id)
             return
+        if quote_only:
+            return
         order = db.execute("""SELECT id FROM compras_demo WHERE enlace_hash = %s AND expira_en > now()
                               AND chat_verificado IS NULL AND (chat_pendiente IS NULL OR chat_pendiente = %s) FOR UPDATE""",
                            (digest(start[1]), chat_id)).fetchone()
@@ -125,6 +127,8 @@ def process_update(db, token, update):
             telegram(token, "sendMessage", data={"chat_id": chat_id, "text": "Comparte tu propio contacto para verificar la compra demo.",
                      "reply_markup": json.dumps({"keyboard": [[{"text": "Compartir mi número", "request_contact": True}]],
                                                    "resize_keyboard": True, "one_time_keyboard": True})})
+        return
+    if quote_only:
         return
     contact = message.get("contact") or {}
     digits = phone_digits(contact.get("phone_number"))
@@ -220,7 +224,16 @@ def quote_delivery_status(body):
         session_id, quote_id = UUID(str(body.get("session_id"))), UUID(str(body.get("cotizacion_id")))
     except ValueError:
         raise CheckoutError("Cotización no disponible.") from None
-    poll(bot_config()[0])
+    with connect() as db:
+        row = db.execute("""SELECT status, expires_at <= now() AS expired FROM public.quote_delivery_intents
+            WHERE session_id=%s AND cotizacion_id=%s ORDER BY created_at DESC LIMIT 1""",
+            (session_id, quote_id)).fetchone()
+    if not row:
+        raise CheckoutError("No hay una entrega iniciada para esta cotización.")
+    if row["status"] != "PENDING" or row["expired"]:
+        state = "EXPIRED" if row["status"] == "PENDING" and row["expired"] else row["status"]
+        return {"estado": state}
+    poll(bot_config()[0], quote_only=True)
     with connect() as db:
         row = db.execute("""SELECT status, expires_at <= now() AS expired FROM public.quote_delivery_intents
             WHERE session_id=%s AND cotizacion_id=%s ORDER BY created_at DESC LIMIT 1""",
@@ -231,7 +244,7 @@ def quote_delivery_status(body):
     return {"estado": state}
 
 
-def poll(token):
+def poll(token, *, quote_only=False):
     bot_id = int(token.split(":", 1)[0])
     with connect() as db:
         if not db.execute("SELECT pg_try_advisory_xact_lock(%s) AS locked", (bot_id,)).fetchone()["locked"]:
@@ -241,7 +254,7 @@ def poll(token):
         updates = telegram(token, "getUpdates", data={"offset": offset, "limit": 20, "timeout": 0,
                                                        "allowed_updates": '["message"]'})
         for update in updates:
-            process_update(db, token, update)
+            process_update(db, token, update, quote_only=quote_only)
             offset = max(offset, update["update_id"] + 1)
         db.execute("UPDATE telegram_cursor_demo SET siguiente=%s WHERE bot_id=%s", (offset, bot_id))
 
@@ -364,24 +377,14 @@ def confirm(body):
 
 def dispatch(body):
     action = body.get("accion")
+    if action in ("preparar", "estado", "confirmar"):
+        raise CheckoutError("Las compras no están habilitadas; BoletoAI solo prepara y comparte cotizaciones.")
     if action == "catalogo":
         with connect() as db:
             rows = db.execute("""SELECT evento_id,nombre_evento,ciudad,localidad,aforo_disponible
                                   FROM eventos_localidades WHERE fecha_hora > now() AND aforo_disponible > 0
                                   ORDER BY fecha_hora, evento_id, localidad LIMIT 50""").fetchall()
         return {"eventos": rows}
-    if action == "preparar":
-        return prepare(body)
-    if action == "estado":
-        with connect() as db:
-            order = authorized(db, body)
-        if not order["vencida"] and not order["chat_verificado"]:
-            poll(bot_config()[0])
-            with connect() as db:
-                order = authorized(db, body)
-        return {"verificado": bool(order["chat_verificado"]), "vencida": order["vencida"]}
-    if action == "confirmar":
-        return confirm(body)
     if action == "preparar_entrega_cotizacion":
         return prepare_quote_delivery(body)
     if action == "estado_entrega_cotizacion":

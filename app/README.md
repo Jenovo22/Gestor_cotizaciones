@@ -11,25 +11,23 @@ El generador crea `.local/secrets/`; no subas esos archivos ni los imprimas. Si 
 
 Abre [localhost:8501](http://localhost:8501). Para consultas reales, termina la configuración del [workflow de n8n](../n8n/README.md) y publícalo. Compose configura la URL interna y pasa el secreto del webhook al servidor Streamlit.
 
-El dashboard muestra las respuestas, los resultados del catálogo y el desglose de cotización que devuelve n8n. Una conversación nueva genera otro identificador y borra el historial visible de la sesión anterior. El formulario de compra crea su propia sesión de cotización, separada del chat.
+El dashboard muestra las respuestas, los resultados del catálogo y el desglose de cotización que devuelve n8n. Una conversación nueva genera otro identificador y borra el historial visible de la sesión anterior. El dashboard no ofrece formularios de compra ni botones de envío: el agente de n8n orquesta cotización y entrega solicitada.
 
-## Comprar boletas de demostración
+## Enviar una cotización solicitada
 
-1. Configura `TELEGRAM_BOT_TOKEN` y `TELEGRAM_BOT_USERNAME` en el `.env` local con un bot de BotFather dedicado a BoletoAI. El bot debe usar polling, sin webhook ni otro consumidor de `getUpdates`.
-2. Confirma que las claves locales ya estén generadas y que la migración esté aplicada; si hace falta, sigue el [arranque rápido](#dashboard-boletoai).
-3. Si el workflow de compra aún no está publicado, ejecuta `bash scripts/publish_checkout.sh`.
-4. Abre **Comprar boletas de demostración**. Elige localidad, cantidad (1 a 6) y tu propio número internacional.
-5. Abre el bot y pulsa **Iniciar**. En el dashboard pulsa **Verificar Telegram** para que el bot solicite tu contacto; compártelo y vuelve a pulsar **Verificar Telegram**.
-6. Ingresa nombre, apellido y cédula; confirma explícitamente la compra demo, que simula el pago y no cobra dinero ni contacta una pasarela. Tras confirmar, el servicio intenta entregar al chat privado verificado un único PDF con una página por boleta, cada una con su código y QR distinto. Si Telegram rechaza el envío, puedes reintentarlo sin volver a descontar cupos; si el resultado es incierto, no se reenvía automáticamente. La disponibilidad del flujo no demuestra que se haya realizado una entrega real.
+1. Configura Telegram solo para el despliegue autorizado; las pruebas usan mocks y no contactan el bot.
+2. En el chat, pide explícitamente que se comparta una cotización persistida vigente. El agente prepara y devuelve un enlace de un solo uso.
+3. Abre el enlace y pulsa **Start** en el chat privado con el bot.
+4. Vuelve a BoletoAI y escribe “ya inicié”. El agente consulta el estado; checkout valida el Start y envía el resumen desde los valores persistidos.
 
-La compra demo no cobra dinero: la confirmación acredita únicamente una compra simulada, no un pago real. El PDF marca cada boleta como demostración y no pagada; cada QR contiene únicamente su código opaco. La entrega del PDF depende de Telegram y no se afirma como completada sin evidencia del resultado. La confirmación y el envío se gestionan fuera del agente. No se guarda el número ni la cédula en claro; se guarda un hash autenticado para la comparación con el contacto y, hasta la entrega, un HMAC de cédula para validar reintentos.
+No se solicita teléfono. El agente no controla destinatario, importe ni texto de Telegram; no afirma el envío sin estado confirmado. Compras, reservas, pagos y entrega QR/PDF están inactivos. Su código y datos históricos se conservan, pero la API rechaza las acciones de preparación/confirmación.
 
 ## Verificación local
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
-docker compose exec -T -e TEST_CHECKOUT_DATABASE=1 checkout python - < tests/test_checkout.py
+bash scripts/db_test_isolated.sh
 curl --fail http://localhost:8501/_stcore/health
 ```
 
-Las pruebas de interfaz simulan la respuesta del webhook. La prueba de compra usa PostgreSQL, revierte los datos de prueba y simula Telegram. La comprobación HTTP verifica el arranque de Streamlit.
+Las pruebas de interfaz simulan la respuesta del webhook. El harness de PostgreSQL usa una instancia aislada; no apuntes pruebas a la base activa. Telegram se simula con mocks y no se envían mensajes reales.

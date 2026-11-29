@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -7,7 +8,6 @@ import streamlit as st
 
 from app.webhook import ChatError, send_message
 from app.chat_attestation import signing_key
-from app.checkout_ui import render_checkout, render_quote_delivery
 
 
 CATALOG_FIELDS = (
@@ -40,6 +40,17 @@ def local_date(value):
 
 
 def render_details(data):
+    delivery = data.get("resultado_entrega_cotizacion")
+    if isinstance(delivery, dict) and delivery.get("estado") in {
+        "PENDING", "SENDING", "SENT", "FAILED", "UNCERTAIN", "EXPIRED",
+    }:
+        st.caption(f"Estado de entrega por Telegram: {delivery['estado']}")
+        link = delivery.get("enlace")
+        if isinstance(link, str) and re.fullmatch(
+            r"https://t\.me/[A-Za-z0-9_]{5,32}\?start=[A-Za-z0-9_-]{32}", link,
+        ):
+            st.link_button("Abrir Telegram y pulsar Start", link)
+
     evidence = data.get("evidencia_grounding")
     evidence = evidence if isinstance(evidence, dict) else {}
     rows = evidence.get("registros_consultados")
@@ -75,7 +86,7 @@ def render_details(data):
                 ("total_pagar", "Total"),
             ):
                 st.text(f"{label}: {cop(quote.get(key))}")
-            st.info("La cotización del chat no retiene cupos. Usa el formulario de compra demo para confirmar.")
+            st.info("La cotización es sintética, no reserva cupos y no constituye una compra. Si pedís enviarla por Telegram, el asistente te dará un enlace para iniciar el bot; después volvé al chat y escribí ‘ya inicié’.")
 
     reported_tools = data.get("herramientas_usadas")
     tools = [tool for tool in reported_tools if isinstance(tool, str) and tool in TOOLS] if isinstance(reported_tools, list) else []
@@ -125,8 +136,6 @@ def main():
         st.warning("Falta configurar la conexión con n8n. Inicia el dashboard con Docker Compose.")
     elif not chat_key:
         st.warning("El chat no está disponible: falta configurar su firma interna.")
-    render_checkout(key, cop)
-
     for index, turn in enumerate(state.turns):
         with st.chat_message("user"):
             st.text(turn["message"])
@@ -134,12 +143,6 @@ def main():
             if "response" in turn:
                 st.text(turn["response"]["respuesta"])
                 render_details(turn["response"])
-                request = turn.get("message", "").lower()
-                if any(word in request for word in ("telegram", "enví", "envia", "mand", "compart")):
-                    st.info("Para recibir una cotización por Telegram, usa el botón de envío junto a la cotización mostrada. No hace falta compartir tu teléfono.")
-                quote = turn["response"].get("propuesta_reserva")
-                if isinstance(quote, dict):
-                    render_quote_delivery(key, state.chat_session_id, quote)
             else:
                 st.error(turn["error"])
                 if index == len(state.turns) - 1 and st.button("Reintentar consulta", disabled=not (key and chat_key)):
