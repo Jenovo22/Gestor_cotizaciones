@@ -25,7 +25,7 @@ class DashboardTests(unittest.TestCase):
                 "respuesta": "Hay cupos en Platea.",
                 "propuesta_reserva": {"total_pagar": 250272, "lista_para_confirmar": True},
                 "evidencia_grounding": {"fuente": "eventos_localidades", "registros_consultados": [
-                    {"evento_id": "DEMO-001", "localidad": "Platea", "aforo_disponible": 60, "precio_base": 120000},
+                    {"evento_id": "DEMO-001", "nombre_evento": "Rock de Medianoche (DEMO)", "fecha_hora": "2030-01-01T00:00:00Z", "ciudad": "Bogotá", "recinto": "Teatro", "localidad": "Platea", "aforo_disponible": 60, "precio_base": 120000},
                 ]},
             }
             return response
@@ -52,6 +52,8 @@ class DashboardTests(unittest.TestCase):
         self.assertNotEqual(first["attestation"], second["attestation"])
         self.assertIn("Total: 250.272 COP", [item.value for item in view.text])
         self.assertIn("Precio base: 120.000 COP", [item.value for item in view.text])
+        self.assertIn("Rock de Medianoche (DEMO)", [item.value for item in view.text])
+        self.assertNotIn("DEMO-001", [item.value for item in view.text])
         self.assertTrue(view.info)
         view.sidebar.button[0].click().run()
         self.assertFalse(view.chat_message)

@@ -57,6 +57,8 @@ for (const [message, rows] of [
   assert.equal(response.respuesta, 'Encontré estos eventos en el catálogo.', 'discovery must preserve the agent response');
   assert.deepEqual(response.evidencia_grounding.registros_consultados.map(({ evento_id, localidad }) => ({ evento_id, localidad })),
     rows.map(({ evento_id, localidad }) => ({ evento_id, localidad })));
+  assert.deepEqual(response.evidencia_grounding.registros_consultados.map(({ nombre_evento, fecha_hora, ciudad, recinto }) => ({ nombre_evento, fecha_hora, ciudad, recinto })),
+    rows.map(({ nombre_evento, fecha_hora, ciudad, recinto }) => ({ nombre_evento, fecha_hora, ciudad, recinto })));
   assert.equal(response.propuesta_reserva, null, 'discovery must not claim a quote');
 }
 const baseAlias = runEvaluation('Estoy comparando Risas a 2.150 Metros en General para 2 entradas', [demoRisas]);

@@ -38,6 +38,8 @@ La cotización no depende de que el modelo decida invocar una herramienta. Tras 
 
 Las consultas abiertas o filtradas del catálogo, como ciudad o categoría, muestran los resultados sin exigir un nombre de evento. La aclaración de datos se conserva para solicitudes de cotización incompletas.
 
+El catálogo contiene nombres descriptivos sintéticos de demostración, por ejemplo `Rock de Medianoche (DEMO)`. Las consultas abiertas muestran esos nombres junto con fecha, ciudad y recinto en la evidencia del catálogo que consume el dashboard. Los identificadores `DEMO-00x` se conservan como claves internas estables para cotizaciones y reservas; no son nombres para mostrar ni representan eventos reales. La etiqueta `(DEMO)` permanece visible para evitar confundir la oferta sembrada con eventos reales.
+
 Este ajuste está desplegado en la instancia local. Probá en `http://localhost:8501` con `¿Qué eventos hay disponibles?` o `¿Qué conciertos hay en Bogotá?`; no hice una llamada nueva al proveedor después del cambio.
 
 La plantilla con alias de nombre base se importó y publicó en la instancia local; ambos nodos Postgres deterministas quedaron asociados a la credencial existente. Streamlit está disponible en `http://localhost:8501` y el editor n8n en `http://localhost:5678`. Tras redeplegar el alias, una prueba en caliente autorizada devolvió una cotización para `Risas a 2.150 Metros (DEMO)`, localidad `General`, 2 entradas, por `79.996 COP`; `reserva_confirmada` fue `null`. No se pagó, reservó ni envió nada por Telegram.
