@@ -84,8 +84,8 @@ for (const [name, action] of [
   ['estado_entrega_cotizacion', 'estado_entrega_cotizacion'],
 ]) {
   const node = nodes[name];
-  assert.equal(node.type, 'n8n-nodes-base.httpRequest');
-  assert.equal(node.typeVersion, 4.2);
+  assert.equal(node.type, '@n8n/n8n-nodes-langchain.toolHttpRequest');
+  assert.equal(node.typeVersion, 1);
   assert.equal(node.parameters.url, 'http://checkout:8000/checkout');
   assert.equal(node.parameters.authentication, 'genericCredentialType');
   assert.equal(node.parameters.genericAuthType, 'httpHeaderAuth');
@@ -93,8 +93,13 @@ for (const [name, action] of [
   assert.equal(node.parameters.specifyBody, 'json');
   assert.match(node.parameters.jsonBody, new RegExp(`accion:'${action}'`));
   assert.match(node.parameters.jsonBody, /\$\('Validar contrato'\)\.first\(\)\.json\.session_id/);
-  assert.match(node.parameters.jsonBody,
-    /\$fromAI\('cotizacion_id','ID de cotización vigente de esta sesión(?: con enlace iniciado)?','string'\)/);
+  assert.match(node.parameters.jsonBody, /cotizacion_id:'\{cotizacion_id\}'/);
+  const placeholders = node.parameters.placeholderDefinitions.values;
+  assert.equal(placeholders.length, 1,
+    'model may supply only the quote identifier');
+  assert.equal(placeholders[0].name, 'cotizacion_id');
+  assert.equal(placeholders[0].type, 'string');
+  assert.match(placeholders[0].description, /cotizacion_id|cotización/i);
   assert.doesNotMatch(node.parameters.jsonBody, /chat_id|telefono|mensaje|total_pagar/);
   assert.doesNotMatch(node.parameters.jsonBody, /\$fromAI\((?!'cotizacion_id')/);
   assert.equal(node.credentials, undefined, 'repository workflow must not contain local credential IDs');
