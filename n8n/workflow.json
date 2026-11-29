@@ -475,9 +475,9 @@
       "ai_tool": [
         [
           {
-            "node": "BoletoAI Agent",
-            "type": "ai_tool",
-            "index": 1
+              "node": "BoletoAI Agent",
+              "type": "ai_tool",
+              "index": 0
           }
         ]
       ]
@@ -486,9 +486,9 @@
       "ai_tool": [
         [
           {
-            "node": "BoletoAI Agent",
-            "type": "ai_tool",
-            "index": 2
+              "node": "BoletoAI Agent",
+              "type": "ai_tool",
+              "index": 0
           }
         ]
       ]
@@ -497,9 +497,9 @@
       "ai_tool": [
         [
           {
-            "node": "BoletoAI Agent",
-            "type": "ai_tool",
-            "index": 3
+              "node": "BoletoAI Agent",
+              "type": "ai_tool",
+              "index": 0
           }
         ]
       ]

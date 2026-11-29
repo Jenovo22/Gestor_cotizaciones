@@ -18,6 +18,10 @@ assert.deepEqual(agentTools, [
   'estado_entrega_cotizacion',
   'preparar_entrega_cotizacion',
 ].sort());
+for (const name of agentTools) {
+  assert.equal(connections[name].ai_tool[0][0].index, 0,
+    'all agent tools connect to the single Tool input');
+}
 assert.deepEqual(connections['BoletoAI Agent'].main[0][0].node, 'Formatear respuesta API');
 for (const forbidden of ['Calcular cotización determinista', 'Formatear cotización determinista']) {
   assert.equal(JSON.stringify(connections).includes(forbidden), false, `${forbidden} must be disconnected`);
