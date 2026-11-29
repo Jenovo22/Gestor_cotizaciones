@@ -157,30 +157,20 @@
     {
       "id": "b0a00000-0000-4000-8000-000000000025",
       "name": "preparar_entrega_cotizacion",
-      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
-      "typeVersion": 1.1,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         480,
         160
       ],
       "parameters": {
-        "toolDescription": "Prepara un enlace privado de un solo uso para enviar una cotización persistida. Úsala solo tras solicitud explícita del usuario y solo con el cotizacion_id de esta sesión.",
         "method": "POST",
         "url": "http://checkout:8000/checkout",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({accion:'preparar_entrega_cotizacion',session_id:$('Validar contrato').first().json.session_id,cotizacion_id:'{cotizacion_id}'}) }}",
-        "placeholderDefinitions": {
-          "values": [
-            {
-              "name": "cotizacion_id",
-              "description": "ID de una cotización vigente de esta sesión",
-              "type": "string"
-            }
-          ]
-        },
+        "jsonBody": "={{ JSON.stringify({accion:'preparar_entrega_cotizacion',session_id:$('Validar contrato').first().json.session_id,cotizacion_id:$fromAI('cotizacion_id','ID de cotización vigente de esta sesión','string')}) }}",
         "options": {
           "timeout": 35000
         }
@@ -189,30 +179,20 @@
     {
       "id": "b0a00000-0000-4000-8000-000000000026",
       "name": "estado_entrega_cotizacion",
-      "type": "@n8n/n8n-nodes-langchain.toolHttpRequest",
-      "typeVersion": 1.1,
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
         720,
         160
       ],
       "parameters": {
-        "toolDescription": "Consulta el estado de una entrega cuando el usuario vuelve al chat después de pulsar Start y dice que ya inició. Usa solo el cotizacion_id vigente de esta sesión.",
         "method": "POST",
         "url": "http://checkout:8000/checkout",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({accion:'estado_entrega_cotizacion',session_id:$('Validar contrato').first().json.session_id,cotizacion_id:'{cotizacion_id}'}) }}",
-        "placeholderDefinitions": {
-          "values": [
-            {
-              "name": "cotizacion_id",
-              "description": "ID de una cotización vigente de esta sesión con un enlace iniciado",
-              "type": "string"
-            }
-          ]
-        },
+        "jsonBody": "={{ JSON.stringify({accion:'estado_entrega_cotizacion',session_id:$('Validar contrato').first().json.session_id,cotizacion_id:$fromAI('cotizacion_id','ID de cotización vigente de esta sesión con enlace iniciado','string')}) }}",
         "options": {
           "timeout": 35000
         }

@@ -57,7 +57,7 @@ for (const node of template.nodes) {
 
 for (const nodeName of ['preparar_entrega_cotizacion', 'estado_entrega_cotizacion']) {
   const tool = template.nodes.find((node) => node.name === nodeName);
-  if (!tool || tool.type !== '@n8n/n8n-nodes-langchain.toolHttpRequest') {
+  if (!tool || tool.type !== 'n8n-nodes-base.httpRequest') {
     throw new Error(`Missing constrained quote tool: ${nodeName}`);
   }
   tool.credentials = { httpHeaderAuth: headerCredential };
