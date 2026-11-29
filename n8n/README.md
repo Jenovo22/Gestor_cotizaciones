@@ -13,7 +13,7 @@ El alcance activo está limitado a descubrimiento, cotización y entrega opciona
 | `preparar_entrega_cotizacion` | Crear enlace de un solo uso | Solo ante pedido explícito; el modelo entrega solo `cotizacion_id` |
 | `estado_entrega_cotizacion` | Consultar polling/estado | Se invoca cuando la persona vuelve al chat tras pulsar Start y dice “ya inicié” |
 
-Las dos herramientas de entrega llaman al endpoint interno autenticado `checkout:8000/checkout`. El identificador de sesión se toma del contexto validado, y la acción está fijada en cada nodo. No se aceptan del modelo teléfono, `chat_id`, importe ni mensaje. Checkout valida la cotización, consume el Start privado, construye el texto desde PostgreSQL y lo envía al chat que inició el enlace. El formateador adjunta a la respuesta solo estado y deep link validados desde una observación real; Streamlit muestra el enlace sin iniciar otro envío. Un resultado `UNCERTAIN` no se reintenta automáticamente.
+Las dos herramientas de entrega son nodos **Tool HTTP Request** (`@n8n/n8n-nodes-langchain.toolHttpRequest`) y llaman al endpoint interno autenticado `checkout:8000/checkout`. El identificador de sesión se toma del contexto validado, la acción está fijada en cada nodo y el único placeholder que completa el modelo es `cotizacion_id`. No se aceptan del modelo teléfono, `chat_id`, importe ni mensaje. Checkout valida la cotización, consume el Start privado, construye el texto desde PostgreSQL y lo envía al chat que inició el enlace. El formateador adjunta a la respuesta solo estado y deep link validados desde una observación real; Streamlit muestra el enlace sin iniciar otro envío. Un resultado `UNCERTAIN` no se reintenta automáticamente.
 
 ## Credenciales e importación
 
