@@ -35,8 +35,15 @@ let existing;
 const preservedBindings = new Map();
 if (mode === 'update') {
   if (!existingPath) fail('Update mode requires the existing workflow export');
-  existing = parse(fs.readFileSync(existingPath, 'utf8'), 'existing workflow');
+  const exported = parse(fs.readFileSync(existingPath, 'utf8'), 'existing workflow');
+  const workflows = Array.isArray(exported) ? exported : [exported];
+  if (workflows.length !== 1 || !workflows[0] || typeof workflows[0] !== 'object'
+      || workflows[0].id !== stableId) {
+    fail('Existing workflow export must contain exactly the stable checkout ID');
+  }
+  existing = workflows[0];
   if (existing.id !== stableId) fail('Refusing to update a workflow with a different ID');
+  if (!Array.isArray(existing.nodes)) fail('Existing workflow nodes are missing');
   const existingByName = new Map(existing.nodes.map(node => [node.name, node]));
   for (const node of template.nodes) {
     if (!credentialNodeNames.has(node.name)) continue;

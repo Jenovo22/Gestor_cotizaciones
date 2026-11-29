@@ -143,6 +143,27 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("credentials", nodes["Validar contrato de compra"])
         self.assertNotIn("must-not-copy", result.stdout)
 
+        with tempfile.TemporaryDirectory() as directory:
+            existing_path = Path(directory) / "existing-array.json"
+            existing_path.write_text(json.dumps([existing]), encoding="utf-8")
+            array_export = subprocess.run(
+                ["node", str(CHECKOUT_MERGE), "update", "synthetic-credential-id",
+                 "BoletoAI Webhook Header", str(existing_path)],
+                input=serialized_template, capture_output=True, text=True, check=False,
+            )
+            conflicting_path = Path(directory) / "conflicting-array.json"
+            conflicting_path.write_text(json.dumps([existing, dict(existing, id="different-synthetic-id")]),
+                                        encoding="utf-8")
+            conflicting_export = subprocess.run(
+                ["node", str(CHECKOUT_MERGE), "update", "synthetic-credential-id",
+                 "BoletoAI Webhook Header", str(conflicting_path)],
+                input=serialized_template, capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(array_export.returncode, 0, array_export.stderr)
+        self.assertEqual(json.loads(array_export.stdout)["id"], "BoletoAIDemoCheckout")
+        self.assertNotEqual(conflicting_export.returncode, 0)
+        self.assertIn("exactly the stable checkout ID", conflicting_export.stderr)
+
         install = subprocess.run(
             ["node", str(CHECKOUT_MERGE), "install", "synthetic-credential-id",
              "BoletoAI Webhook Header"],
@@ -166,7 +187,7 @@ class WorkflowContractTests(unittest.TestCase):
                 input=serialized_template, capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("different ID", refused.stderr)
+        self.assertIn("exactly the stable checkout ID", refused.stderr)
 
         existing["nodes"][0]["credentials"]["httpHeaderAuth"]["id"] = "stale-synthetic-id"
         with tempfile.TemporaryDirectory() as directory:
@@ -233,6 +254,44 @@ class WorkflowContractTests(unittest.TestCase):
             calls = calls_path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(calls), 2)
             self.assertTrue(all("postgres" in call for call in calls))
+
+    def test_checkout_export_capture_discards_cli_status_and_returns_file_json(self):
+        export_payload = json.dumps({"id": "BoletoAIDemoCheckout", "nodes": []})
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            docker_stub = temp / "docker"
+            n8n_stub = temp / "n8n"
+            docker_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "[[ \"$1 $2 $4\" == 'compose exec n8n' ]] || exit 97\n"
+                "shift 4\n"
+                "exec \"$@\"\n",
+                encoding="utf-8",
+            )
+            n8n_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "[[ $1 == export:workflow ]] || exit 96\n"
+                "for argument in \"$@\"; do [[ $argument == --output=* ]] && output=${argument#--output=}; done\n"
+                "[[ -n ${output:-} ]] || exit 95\n"
+                "printf '%s' \"$EXPORT_PAYLOAD\" > \"$output\"\n"
+                "printf '%s\\n' 'Export complete: 1 workflow'\n"
+                "printf '%s\\n' 'Export status on stderr' >&2\n",
+                encoding="utf-8",
+            )
+            docker_stub.chmod(0o755)
+            n8n_stub.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{temp}:{env['PATH']}"
+            env["EXPORT_PAYLOAD"] = export_payload
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "capture_checkout_export.sh"), "BoletoAIDemoCheckout"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), json.loads(export_payload))
+        self.assertNotIn("Export complete", result.stdout)
+        self.assertEqual(result.stderr, "")
 
     def test_workflow_connections_reach_agent_and_webhook_responses(self):
         connections = self.workflow["connections"]

@@ -23,7 +23,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 - [x] DPP-01 — Add hybrid personal-data encryption in Streamlit, private-key decryption only in checkout, server-validated demo-payment authorization, and personal details. Persist no raw cédula; use a keyed HMAC for retry consistency. Commit `a4eb38b`; parent and independent checks passed. No keygen/deployment or real payment/Telegram operation was run.
 - [x] DPP-02 — Generate a multipage PDF with one unique QR per ticket and deliver it via Telegram `sendDocument`; preserve idempotency and safe retry behavior. Commit `4dcda06`; tests and independent review passed. No real Telegram delivery was attempted.
 - [x] DPP-03 — Return seeded `nombre_evento` and other user-facing catalog fields to the chat evidence/dashboard while preserving event IDs as internal keys. Commit `d114481`; names are synthetic and retain their `(DEMO)` label; IDs remain stable.
-- [x] DPP-04 — Update the existing n8n checkout workflow safely from its repository template, preserving its header credential and encrypted-data contract. Require exactly one named credential and fail closed if workflow ID/name or credential ID differs. Offline publisher/credential regression passed. Commit `ba61b38`; publisher has not been run.
+- [ ] DPP-04 — Add safe checkout-workflow update support, preserving its header credential and encrypted-data contract. Require exactly one named credential and fail closed if workflow ID/name or credential ID differs. Core commit `ba61b38`; export-capture correction is local and offline-tested. The earlier runtime update attempt failed before import; no successful deployment has occurred. Correction commit and runtime update remain pending.
 
 ## Acceptance criteria
 
@@ -39,7 +39,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 
 ## Verification and progress
 
-- DPP-01, DPP-02, DPP-03, and DPP-04 are committed as `a4eb38b`, `4dcda06`, `d114481`, and `ba61b38`; all have offline checks and independent review. DPP-03 changed no seed or migration.
+- DPP-01, DPP-02, DPP-03, and DPP-04 core are committed as `a4eb38b`, `4dcda06`, `d114481`, and `ba61b38`; all have offline checks and independent review. DPP-03 changed no seed or migration. DPP-04 export-capture correction is pending commit.
 - DPP-01 retry/key-generation regressions passed. Full unit suite: 24 passed, 1 existing database integration test skipped. `bash scripts/db_test_isolated.sh` passed including migration 007/HMAC constraints. No keygen was run, no keys were generated, and no deployment or real payment/Telegram operation occurred.
 
 - Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; one checkout database test is skipped unless its local fixture is enabled.
@@ -48,10 +48,12 @@ The current checkout skips any payment step and reserves demo inventory immediat
 - Do not use `.env` values in output. Do not run actual Telegram or payment-provider requests.
 - Route: delegated direct implementation; understanding/writing crosses `app/checkout_ui.py`, `app/checkout_api.py`, `app/telegram_checkout.py`, asymmetric-key helper/setup, DB migration/tests, n8n checkout workflow, dashboard evidence, SPEC/PLAN/TASKS, and docs. Single writer; no parallel writers.
 - DPP-04 route: delegated direct writer for the checkout publisher and offline credential-preservation test; update mode must be explicit and name/ID conflicts must fail closed.
-- Independent DPP-04 review found no blockers after adding stable workflow ID/name conflict rejection and its offline publisher regression. Full suite passed: 37 tests, 1 existing PostgreSQL integration test skipped. Shell/Node/JSON syntax and `git diff --check` passed; offline fixtures cover credential cardinality, stale credential ID, and workflow ID/name conflicts. The publisher was not executed; no live DB access, workflow import/publish/restart, Telegram request, or payment occurred.
+- Independent DPP-04 review found no blockers after adding stable workflow ID/name conflict rejection and its offline publisher regression. Full suite passed: 37 tests, 1 existing PostgreSQL integration test skipped. Shell/Node/JSON syntax and `git diff --check` passed; offline fixtures cover credential cardinality, stale credential ID, and workflow ID/name conflicts.
+- Local `bash scripts/publish_checkout.sh --update` attempt stopped with `Invalid existing workflow JSON` because n8n CLI status output was combined with its JSON export. It failed before import; no workflow was imported, published, or restarted, and the active workflow remains unchanged. The capture fix is offline-tested only; no successful update/deployment has occurred.
+- After the capture correction, focused workflow tests passed: 12; full unit suite: 38 passed, 1 existing PostgreSQL integration test skipped. Shell and Node syntax, checkout JSON syntax, and `git diff --check` passed. No second publisher attempt was made.
 - TDD is not configured. Delivery strategy `ask-on-risk`; chain strategy is `stacked-to-main` only if PR slicing is later authorized. DPP-01 is 706 changed lines because encrypted PII transport, consent gating, migration, docs, and regression tests form one coherent security boundary; splitting it would leave incomplete states. The 400-line heuristic is advisory, not a cap. Current branch is `fix/chat-session-reviewable`; no push/PR is authorized.
 - Engram mirror is pending until session registration succeeds; local document is authoritative meanwhile.
 
 ## Next step
 
-Prepare local keys, apply migration 007, rebuild the app/checkout containers, update and publish the checkout workflow with `scripts/publish_checkout.sh --update`, then verify health. Do not send actual Telegram documents or perform real purchases.
+Commit the DPP-04 export-capture correction, generate local keys, apply migration 007, rebuild services, and retry the local checkout workflow update. Do not send actual Telegram documents or perform real purchases.

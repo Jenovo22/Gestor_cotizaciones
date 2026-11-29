@@ -37,7 +37,7 @@ tmp=$(mktemp)
 existing=$(mktemp)
 trap 'rm -f "$tmp" "$existing"' EXIT
 if [[ $mode == update ]]; then
-    docker compose exec -T n8n sh -ec 'file=$(mktemp); trap "rm -f $file" EXIT; n8n export:workflow --id=BoletoAIDemoCheckout --output="$file"; cat "$file"' > "$existing"
+    bash scripts/capture_checkout_export.sh BoletoAIDemoCheckout > "$existing"
     node scripts/merge_checkout_workflow.js "$mode" "$id" 'BoletoAI Webhook Header' "$existing" < n8n/checkout.json > "$tmp"
 else
     node scripts/merge_checkout_workflow.js "$mode" "$id" 'BoletoAI Webhook Header' < n8n/checkout.json > "$tmp"

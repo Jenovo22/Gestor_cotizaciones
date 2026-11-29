@@ -18,7 +18,7 @@ bash scripts/publish_checkout.sh --update
 
 El modo predeterminado rechaza un workflow existente; `--update` solo acepta el ID estable `BoletoAIDemoCheckout` y rechaza un workflow homónimo con otro ID. El publicador requiere exactamente una credencial `BoletoAI Webhook Header` de tipo `httpHeaderAuth`. Al actualizar, cada uno de los dos nodos protegidos debe tener ese nombre y el ID actual resuelto; cualquier diferencia detiene la operación. Las credenciales se asignan solo a `Webhook compra demo` y `Servicio de compra`. El JSON versionado no contiene credenciales; nunca se vinculan a nodos Code. Los helpers y sus regresiones usan fixtures sintéticos y no acceden a la base activa.
 
-Estos son comandos de operación, no se ejecutaron como parte de DPP-04. No se importó ni publicó el workflow, no se reinició n8n y no se enviaron solicitudes de compra, Telegram ni pagos.
+El modo de actualización aún no se ha desplegado correctamente. Un intento local anterior de `--update` falló al parsear la exportación porque el texto de estado del CLI quedó junto al JSON; falló antes de importar, y no publicó ni reinició n8n. El workflow activo no cambió. La captura de exportación corregida solo tiene cobertura offline; todavía no se realizó un despliegue exitoso.
 
 Desde la raíz del proyecto, ejecutá:
 
