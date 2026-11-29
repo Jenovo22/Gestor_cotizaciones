@@ -127,6 +127,17 @@ class WorkflowContractTests(unittest.TestCase):
                          "Validar contrato de compra")
         self.assertNotRegex(json.dumps(checkout), r"(?i)private[-_]key|cedula_hmac|BOLETOAI_CEDULA_HMAC_KEY")
 
+    def test_quote_delivery_actions_are_closed_and_not_agent_tools(self):
+        checkout = json.loads(CHECKOUT_PATH.read_text(encoding="utf-8"))
+        nodes = {node["name"]: node for node in checkout["nodes"]}
+        validator = nodes["Validar contrato de compra"]["parameters"]["jsCode"]
+        self.assertIn("preparar_entrega_cotizacion", validator)
+        self.assertIn("estado_entrega_cotizacion", validator)
+        self.assertIn("Object.keys(body).some", validator)
+        self.assertIn("phone_number", validator)
+        self.assertNotRegex(json.dumps(self.workflow["connections"]), r"preparar_entrega_cotizacion|estado_entrega_cotizacion|sendMessage")
+        self.assertNotRegex(json.dumps(checkout), r"(?i)(telegram[_-]?bot[_-]?token|123:[A-Za-z0-9_-]+)")
+
     def test_checkout_update_merge_preserves_only_required_credential_bindings_offline(self):
         template = json.loads(CHECKOUT_PATH.read_text(encoding="utf-8"))
         serialized_template = json.dumps(template)

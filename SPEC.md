@@ -20,10 +20,13 @@ BoletoAI ayuda a descubrir eventos, responder con datos de catálogo y preparar 
 - **HU-04 Bloquear escritura:** pedir “reservar” en el chat no crea reservas ni descuenta aforo.
 - **HU-05 Pre-reservar:** formulario y consentimiento explícitos habilitan una transacción con revalidación, control de aforo e idempotencia; el mensaje aclara que no hubo pago.
 - **HU-06 Obtener pase:** solo una pre-reserva autorizada genera el QR/PDF; Telegram se usa tras verificar el vínculo.
+- **HU-07 Compartir cotización:** la persona solicita explícitamente el envío desde una cotización persistida; el bot la envía como texto solo al chat privado que inicia el vínculo de un solo uso.
 
 ## Reglas de negocio
 
 La compra demo del dashboard se confirma fuera del agente por `POST /webhook/boletoai-compra`. Es una simulación sin cobro ni proveedor de pago. Streamlit cifra teléfono, nombre, apellido y cédula antes de n8n con AES-GCM y una clave AES envuelta mediante RSA-OAEP-SHA256; n8n solo reenvía el sobre cifrado y nunca recibe la clave privada. Checkout descifra tras autenticar la solicitud. Antes de confirmar, el bot verifica que el contacto propio de un chat privado coincide con el número indicado. Solo la acción explícita de pago demo consume la cotización y descuenta aforo; un fallo de Telegram no repite la compra.
+
+La entrega opcional de una cotización es independiente de compra/reserva y no usa el sobre de datos personales: la acción autenticada `preparar_entrega_cotizacion` recibe solo `session_id` y `cotizacion_id`, verifica titularidad/vigencia en PostgreSQL y devuelve un enlace privado de bot con token aleatorio de un solo uso (solo su hash se persiste). `estado_entrega_cotizacion` solicita el polling controlado tras Start. Solo `/start <token>` en chat privado con `from.id == chat.id` puede reclamar el intento; checkout revalida vigencia y obtiene desglose/evento de la cotización persistida antes de `sendMessage`. Estados `PENDING`, `SENDING`, `SENT`, `FAILED`, `UNCERTAIN` previenen reenvíos ciegos; una falla definitiva puede generar una intención nueva mientras la cotización siga vigente. No se solicita ni usa teléfono.
 
 1. PostgreSQL es la fuente de verdad; todos los precios son COP enteros y el LLM no calcula importes.
 2. La cantidad permitida es de 1 a 6. Los eventos vencidos, cupones inválidos y cupos insuficientes no se cotizan como disponibles.
@@ -40,6 +43,7 @@ La compra demo del dashboard se confirma fuera del agente por `POST /webhook/bol
 - Tool `consultar_catalogo_eventos`: solo lectura, filtros validados, límite de filas y orden estable.
 - Tool `calcular_cotizacion_exacta`: calcula y persiste una cotización corta ligada a la sesión; nunca modifica aforo.
 - La futura rama `confirmar_prereserva` valida consentimiento, cotización e idempotencia sin depender del texto del LLM.
+- Acciones de checkout `preparar_entrega_cotizacion` y `estado_entrega_cotizacion` permanecen fuera del AI Agent; no aceptan importes, evento, destinatario o teléfono del cliente. La tabla `quote_delivery_intents` vincula token hash, cotización y sesión, expira como máximo con la cotización y registra chat/estado/consumo.
 
 ## Aceptación
 

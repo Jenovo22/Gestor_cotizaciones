@@ -28,6 +28,39 @@ def call_checkout(key, action, **fields):
     return result
 
 
+def render_quote_delivery(key, session_id, quote):
+    quote_id = quote.get("cotizacion_id")
+    if not isinstance(quote_id, str) or not key or not session_id:
+        return
+    state = st.session_state
+    deliveries = state.setdefault("quote_delivery_by_quote", {})
+    current = deliveries.get(quote_id)
+    if not current or current.get("estado") in ("FAILED", "EXPIRED"):
+        label = "Reintentar envío de cotización" if current else "Enviar cotización por Telegram"
+        if st.button(label, key=f"quote_send_{quote_id}"):
+            result = call_checkout(key, "preparar_entrega_cotizacion", session_id=session_id,
+                                   cotizacion_id=quote_id)
+            if result:
+                deliveries[quote_id] = result
+                st.rerun()
+        return
+    if current.get("estado") == "PENDING":
+        st.link_button("Abrir el bot y pulsar Iniciar", current["enlace"])
+        st.caption("La cotización se enviará al chat privado que inicia este enlace. No se solicita teléfono.")
+        if st.button("Ya inicié el bot · consultar estado", key=f"quote_status_{quote_id}"):
+            result = call_checkout(key, "estado_entrega_cotizacion", session_id=session_id,
+                                   cotizacion_id=quote_id)
+            if result:
+                current["estado"] = result["estado"]
+                st.rerun()
+    elif current.get("estado") == "SENT":
+        st.success("Cotización enviada al chat privado de Telegram.")
+    elif current.get("estado") == "UNCERTAIN":
+        st.warning("Telegram no confirmó el resultado. No se reenviará automáticamente; revisa el chat.")
+    elif current.get("estado") == "SENDING":
+        st.info("Telegram está procesando el envío.")
+
+
 def _prepare_purchase(key):
     state = st.session_state
     event = state.checkout_events[state.checkout_event_selection]

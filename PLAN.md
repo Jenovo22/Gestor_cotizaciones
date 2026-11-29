@@ -8,6 +8,7 @@ Navegador → Streamlit (8501) → webhook autenticado n8n (5678)
                                   ├─ memoria de sesión → PostgreSQL
                                   └─ herramientas acotadas → PostgreSQL BoletoAI
 PostgreSQL → rama determinista de confirmación → outbox → n8n → renderer QR/PDF → Telegram
+Streamlit → checkout autenticado → intención de cotización → /start privado → checkout → Telegram sendMessage
 ```
 
 Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, memoria, herramientas y notificaciones. PostgreSQL separa la base de metadatos de n8n de `boletoai`, que contiene el dominio. La aplicación solo utiliza datos sintéticos hasta nueva decisión.
@@ -26,6 +27,8 @@ Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, 
 | Credenciales | `.env` local ignorado; credenciales de proveedor/DB se configuran en n8n y no se exportan en JSON. |
 | Datos personales | Streamlit cifra los campos con AES-GCM + RSA-OAEP antes de n8n; la clave privada solo está montada en checkout. Cédula nunca en claro en DB; HMAC temporal se borra tras entrega exitosa. |
 | Compra demo | Simulación explícita sin cobro/proveedor; checkout exige `pago_demo_confirmado=true` y datos personales cifrados. |
+| Entrega de cotización | Acciones autenticadas `preparar_entrega_cotizacion` / `estado_entrega_cotizacion`; token de un uso hasheado y limitado por expiración de la cotización. Solo `chat_id` privado del `/start` es destinatario; sin PII/teléfono, reserva o herramienta de agente. |
+| Reintento de cotización | Intención atómica por entrega. `FAILED` definitiva permite intención nueva si la cotización vive; `UNCERTAIN` no se reenvía automáticamente. |
 | Claves de compra | Tras instalar requirements, generar una sola vez con `.venv/bin/python scripts/generate_personal_data_keys.py`; script no sobrescribe y guarda privada/HMAC en `.local/secrets` con permisos restringidos. Iniciar Compose como `BOLETOAI_CHECKOUT_UID="$(id -u)" docker compose up -d` para que checkout lea la clave privada montada 0600 como el propietario host. No ejecutar automáticamente ni durante pruebas de esta tarea. |
 | Despliegue | Compose local, puertos enlazados a loopback; evitar `latest` y no usar configuración Codespaces. |
 
@@ -37,6 +40,7 @@ Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, 
 - El chat_id de Telegram se obtiene solo de un vínculo verificado; nunca del navegador.
 - Credenciales, tokens y datos personales no aparecen en workflows JSON, fixtures ni evidencia.
 - El workflow de compra valida y reenvía solamente el sobre cifrado; no se conecta al AI Agent y deshabilita la retención de progreso/ejecuciones.
+- La intención de entrega conserva FK compuesta a cotización/sesión, hash del token, expiración acotada y metadatos de consumo/chat/estado. Start reclama `PENDING` en transacción antes de contactar Telegram; el contenido se reconstruye desde tablas persistidas. Un timeout/resultado ambiguo queda `UNCERTAIN`.
 
 ## Verificación
 

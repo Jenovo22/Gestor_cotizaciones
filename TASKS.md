@@ -16,5 +16,6 @@ Estados basados en evidencia del entorno; no equivalen a criterios de aceptació
 | T-10 | Entrega | Pendiente | T-09 | README, presentación, guion y revisión de seguridad | Arranque limpio y checklist de aceptación |
 | DPP-01 | Compra demo cifrada | Implementado; pendiente verificación del padre | T-06/T-07 | Confirmación simulada sin cobro, datos personales cifrados y validación en checkout | Suite unitaria y base aislada aún por ejecutar en esta unidad |
 | DPP-02 | PDF demo y envío Telegram | Implementado localmente; pendiente verificación | DPP-01 | PDF en memoria, una página/QR por boleta y entrega única con reintento seguro | Pruebas unitarias PDF/multipart; suite completa pendiente |
+| TQD-01–03 | Entrega opt-in de cotización por Telegram | Implementado y verificado localmente; pendiente revisión del padre | CQS-01/CQS-02 | Intento persistido por sesión, Start privado, contenido desde DB, estado idempotente y sin teléfono | 49 unit tests passed (1 existing DB-dependent skip); isolated PostgreSQL harness passed; contract/syntax checks passed |
 
 No se asignan responsables nominales porque el equipo no los indicó. T-02/T-03 se completaron antes de abrir este plan; T-01 y T-04 se completaron antes de T-05.

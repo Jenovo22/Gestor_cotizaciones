@@ -76,3 +76,9 @@ Las credenciales no se incluyen en `workflow.json`. No pegues claves en el workf
 - El flujo permanece inactivo hasta asignar credenciales y validar una ejecución de chat/catálogo en local. No actives el envío de Telegram desde este workflow.
 
 La memoria usa Postgres Chat Memory de n8n; búsquedas y cotizaciones usan exclusivamente las funciones parametrizadas `consultar_catalogo_eventos` y `calcular_cotizacion_exacta`.
+
+### Entrega explícita de cotización por Telegram (TQD-01–03)
+
+El mismo webhook autenticado permite `preparar_entrega_cotizacion` y `estado_entrega_cotizacion`, con cuerpo cerrado `{accion, session_id, cotizacion_id}`. Estas operaciones se despachan directamente a checkout y nunca al AI Agent. PostgreSQL valida sesión propietaria y expiración; `quote_delivery_intents` conserva hash del token y estado, con expiración limitada a `cotizaciones.vence_en`. La respuesta de preparación incluye el deep link privado. La persona debe abrirlo y pulsar Iniciar; solo un `/start` en chat privado con remitente igual al `chat_id` puede iniciar el envío.
+
+Checkout genera el texto usando únicamente la cotización y evento persistidos y envía `sendMessage` al chat recibido en Start. No se pide teléfono, no se acepta destinatario del cliente, y no hay reserva, compra, pago ni mutación de aforo. El botón de estado activa el polling y muestra solo un estado sanitizado. Rechazo definido queda `FAILED` y permite una nueva intención mientras la cotización siga vigente; éxito (`SENT`) y resultado ambiguo (`UNCERTAIN`) no se reintentan automáticamente. Pruebas usan Telegram mock; no ejecutar ni publicar este workflow como parte de la validación de la feature.

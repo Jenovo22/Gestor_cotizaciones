@@ -15,6 +15,8 @@ Este archivo consolida el documento **Especificación y Arquitectura del Proyect
 - El flujo de compra demo confirma una simulación sin cobro ni proveedor financiero. Teléfono, nombre, apellido y cédula se cifran en Streamlit antes de cruzar n8n; checkout es el único descifrador y la cédula no se persiste en claro.
 - El catálogo inicial será un conjunto de datos sintético y explícitamente identificado como demostración. No presentar sus registros como disponibilidad comercial real.
 
+La entrega optativa de cotizaciones es independiente de compra y reserva: el dashboard solicita una intención para una `cotizacion_id` visible en la sesión actual. Checkout valida propietario y vigencia en PostgreSQL, conserva solo el hash de un token de un uso con expiración no posterior a la cotización y devuelve un deep link privado. `/start <token>` solo se acepta en chat privado cuando `from.id == chat.id`; el intento se reclama atómicamente y el resumen se reconstruye desde valores persistidos antes de `sendMessage`. No se pide ni utiliza teléfono. `SENT` y `UNCERTAIN` no se reenvían; solo rechazo definitivo permite una intención nueva mientras la cotización siga vigente. No habilitar esta operación en tools/agente ni crear reserva, pago o mutación de aforo.
+
 ### 0.1 Referencias de contexto
 
 1. Documento maestro: `Especificación y Arquitectura del Proyecto BoletoAI.pdf`. Páginas 1–2: problema y alcance; 2–4: arquitectura y contrato; 4–6: workflow, herramientas y datos; 7–9: interfaz, SDD y aceptación; 10–12: repositorio, exposición y demostración.
@@ -160,6 +162,7 @@ Conservar las tres entidades principales del PDF; se permite normalizar adiciona
 | `sesiones` | ID aleatorio, identidad/credencial de sesión gestionada en servidor, creación y último uso; aislamiento y autorización de todas las acciones. |
 | `cotizaciones` | ID aleatorio, sesión, evento/localidad, cantidad, cupón, snapshot de precio/desglose, fechas de creación/vencimiento; no implica retención de aforo. |
 | `telegram_vinculos` | Sesión, chat ID numérico verificado, estado y fecha; códigos de vinculación de un solo uso almacenados como hash, expiración y consumo atómico (puede separarse en tabla). |
+| `quote_delivery_intents` | Intención de entrega separada por cotización/sesión; hash de token one-use, expiración acotada a la cotización, chat privado tras Start, estado y metadatos atómicos de consumo/envío. |
 | `notificaciones` (outbox) | ID, código reserva FK, destinatario vinculado/snapshot, canal, estado, intentos, siguiente reintento, error sanitizado, telegram_message_id, fecha envío; unique por reserva/canal para envío inicial. |
 | Memoria n8n | Tabla administrada por Postgres Chat Memory o equivalente, indexada por clave de sesión autorizada; separada del catálogo y reservas. |
 

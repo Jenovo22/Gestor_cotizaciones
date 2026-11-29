@@ -41,3 +41,7 @@ def deliver(token, chat, pdf_bytes):
         raise TelegramRejected
     telegram(token, "sendDocument", data={"chat_id": chat},
              files={"document": ("boletas-demo.pdf", pdf_bytes, "application/pdf")})
+
+
+def deliver_quote(token, chat, text):
+    return telegram(token, "sendMessage", data={"chat_id": chat, "text": text})

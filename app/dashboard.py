@@ -7,7 +7,7 @@ import streamlit as st
 
 from app.webhook import ChatError, send_message
 from app.chat_attestation import signing_key
-from app.checkout_ui import render_checkout
+from app.checkout_ui import render_checkout, render_quote_delivery
 
 
 CATALOG_FIELDS = (
@@ -94,6 +94,7 @@ def start_chat(state):
     state.turns = []
     state.pop("chat_id", None)
     state.pop("chat_token", None)
+    state.pop("quote_delivery_by_quote", None)
 
 
 def main():
@@ -133,6 +134,12 @@ def main():
             if "response" in turn:
                 st.text(turn["response"]["respuesta"])
                 render_details(turn["response"])
+                request = turn.get("message", "").lower()
+                if any(word in request for word in ("telegram", "enví", "envia", "mand", "compart")):
+                    st.info("Para recibir una cotización por Telegram, usa el botón de envío junto a la cotización mostrada. No hace falta compartir tu teléfono.")
+                quote = turn["response"].get("propuesta_reserva")
+                if isinstance(quote, dict):
+                    render_quote_delivery(key, state.chat_session_id, quote)
             else:
                 st.error(turn["error"])
                 if index == len(state.turns) - 1 and st.button("Reintentar consulta", disabled=not (key and chat_key)):
