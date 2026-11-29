@@ -18,7 +18,7 @@ bash scripts/publish_checkout.sh --update
 
 El modo predeterminado rechaza un workflow existente; `--update` solo acepta el ID estable `BoletoAIDemoCheckout` y rechaza un workflow homónimo con otro ID. El publicador requiere exactamente una credencial `BoletoAI Webhook Header` de tipo `httpHeaderAuth`. Al actualizar, cada uno de los dos nodos protegidos debe tener ese nombre y el ID actual resuelto; cualquier diferencia detiene la operación. Las credenciales se asignan solo a `Webhook compra demo` y `Servicio de compra`. El JSON versionado no contiene credenciales; nunca se vinculan a nodos Code. Los helpers y sus regresiones usan fixtures sintéticos y no acceden a la base activa.
 
-El modo de actualización aún no se ha desplegado correctamente. Un intento local anterior de `--update` falló al parsear la exportación porque el texto de estado del CLI quedó junto al JSON; falló antes de importar, y no publicó ni reinició n8n. El workflow activo no cambió. La captura de exportación corregida solo tiene cobertura offline; todavía no se realizó un despliegue exitoso.
+La actualización local se completó correctamente con `--update`: el workflow de checkout conserva su ID estable, quedó activo y sus credenciales existentes se preservaron. La lectura posterior confirmó los workflows activos y las credenciales asociadas a los nodos protegidos. La aplicación y n8n responden correctamente en sus endpoints de salud. No se ejecutó ninguna operación real de pago ni se envió un mensaje o documento real por Telegram; la entrega de boletas no se probó en vivo.
 
 Desde la raíz del proyecto, ejecutá:
 
