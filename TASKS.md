@@ -14,5 +14,6 @@ Estados basados en evidencia del entorno; no equivalen a criterios de aceptació
 | T-08 | QR/PDF y Telegram | En curso | T-06/T-07 | Pase autorizado, vínculo y envío/reintento | QR PNG por boleta y envío simulado verificados; pendientes bot real y PDF. |
 | T-09 | Calidad | Pendiente | T-04 a T-08 | Suite y persistencia documentadas con resultados reales | Unitarias, integración, E2E |
 | T-10 | Entrega | Pendiente | T-09 | README, presentación, guion y revisión de seguridad | Arranque limpio y checklist de aceptación |
+| DPP-01 | Compra demo cifrada | Implementado; pendiente verificación del padre | T-06/T-07 | Confirmación simulada sin cobro, datos personales cifrados y validación en checkout | Suite unitaria y base aislada aún por ejecutar en esta unidad |
 
 No se asignan responsables nominales porque el equipo no los indicó. T-02/T-03 se completaron antes de abrir este plan; T-01 y T-04 se completaron antes de T-05.

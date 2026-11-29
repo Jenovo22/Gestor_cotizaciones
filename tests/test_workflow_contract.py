@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / "n8n" / "workflow.json"
 PROMPT_PATH = ROOT / "n8n" / "prompts" / "agent_system.md"
+CHECKOUT_PATH = ROOT / "n8n" / "checkout.json"
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -95,6 +96,18 @@ class WorkflowContractTests(unittest.TestCase):
         serialized = json.dumps(self.workflow)
         self.assertNotRegex(serialized, r"sk-or-v1-[A-Za-z0-9]{12,}")
         self.assertNotIn("registrar_prereserva_confirmada", serialized)
+
+    def test_demo_checkout_only_forwards_ciphertext_and_requires_simulation_acknowledgment(self):
+        checkout = json.loads(CHECKOUT_PATH.read_text(encoding="utf-8"))
+        nodes = {node["name"]: node for node in checkout["nodes"]}
+        self.assertFalse(checkout["active"])
+        code = nodes["Validar contrato de compra"]["parameters"]["jsCode"]
+        self.assertIn("datos_personales_cifrados", code)
+        self.assertIn("pago_demo_confirmado !== true", code)
+        self.assertIn("hasPlaintextPersonalKey", code)
+        self.assertEqual(checkout["connections"]["Webhook compra demo"]["main"][0][0]["node"],
+                         "Validar contrato de compra")
+        self.assertNotRegex(json.dumps(checkout), r"(?i)private[-_]key|cedula_hmac|BOLETOAI_CEDULA_HMAC_KEY")
 
     def test_workflow_connections_reach_agent_and_webhook_responses(self):
         connections = self.workflow["connections"]

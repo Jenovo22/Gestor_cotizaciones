@@ -9,7 +9,7 @@ BoletoAI ayuda a descubrir eventos, responder con datos de catálogo y preparar 
 | Catálogo sintético de eventos y localidades consultado desde PostgreSQL | Scraping y disponibilidad comercial real |
 | Chat en español mediado por Streamlit, n8n y un LLM con herramientas | Entrenamiento de un modelo propio |
 | Cotización determinista con tarifas, IVA de servicio y cupón | Cálculo autoritativo de dinero por el LLM |
-| Confirmación web explícita, pre-reserva transaccional e idempotente | Pagos, reembolsos monetarios o reserva por texto libre |
+| Compra demo sin cobro, confirmación simulada explícita y reserva transaccional idempotente | Pagos reales, pasarelas, reembolsos monetarios o reserva por texto libre |
 | Pase QR/PDF y entrega al chat de Telegram verificado | Envíos a destinatarios no autorizados o SMTP |
 
 ## Historias y requisitos
@@ -23,7 +23,7 @@ BoletoAI ayuda a descubrir eventos, responder con datos de catálogo y preparar 
 
 ## Reglas de negocio
 
-La compra demo del dashboard se confirma fuera del agente por `POST /webhook/boletoai-compra`. La API ofrece catálogo, preparación, estado y confirmación/reintento. Antes de confirmar, el bot debe verificar que el contacto propio de un chat privado coincide con el número internacional indicado. Una confirmación consume la cotización, descuenta aforo y genera un identificador QR aleatorio por boleta. Un fallo de Telegram no repite la compra.
+La compra demo del dashboard se confirma fuera del agente por `POST /webhook/boletoai-compra`. Es una simulación sin cobro ni proveedor de pago. Streamlit cifra teléfono, nombre, apellido y cédula antes de n8n con AES-GCM y una clave AES envuelta mediante RSA-OAEP-SHA256; n8n solo reenvía el sobre cifrado y nunca recibe la clave privada. Checkout descifra tras autenticar la solicitud. Antes de confirmar, el bot verifica que el contacto propio de un chat privado coincide con el número indicado. Solo la acción explícita de pago demo consume la cotización y descuenta aforo; un fallo de Telegram no repite la compra.
 
 1. PostgreSQL es la fuente de verdad; todos los precios son COP enteros y el LLM no calcula importes.
 2. La cantidad permitida es de 1 a 6. Los eventos vencidos, cupones inválidos y cupos insuficientes no se cotizan como disponibles.
@@ -35,6 +35,7 @@ La compra demo del dashboard se confirma fuera del agente por `POST /webhook/bol
 ## Contratos principales
 
 - Streamlit → checkout autenticado con `X-BoletoAI-Key` y turno HMAC vinculado a `session_id`, texto, timestamp y nonce. Streamlit genera el UUID en estado servidor; no acepta IDs del navegador.
+- Streamlit → n8n checkout: `datos_personales_cifrados` es el único medio permitido para teléfono, nombre, apellido y cédula. La acción `confirmar` requiere `pago_demo_confirmado: true`; no se aceptan campos personales en claro. La cédula se persiste solo como HMAC temporal, borrado tras entrega exitosa.
 - Checkout verifica la firma y consume el nonce en PostgreSQL antes de llamar al webhook privado de n8n. A n8n solo se reenvían `session_id`, `mensaje` y `accion`; ninguna firma o nonce entra en la ejecución n8n. El primer turno registra la sesión; nuevos turnos firmados por el mismo Streamlit la renuevan 15 minutos. La renovación no cambia la vigencia de cotizaciones ni aforo.
 - Tool `consultar_catalogo_eventos`: solo lectura, filtros validados, límite de filas y orden estable.
 - Tool `calcular_cotizacion_exacta`: calcula y persiste una cotización corta ligada a la sesión; nunca modifica aforo.

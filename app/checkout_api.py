@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from app.chat_attestation import signing_key, verify_turn
+from app.personal_data import decrypt_personal_data
 from app.telegram_checkout import TelegramRejected, TelegramUncertain, deliver, phone_digits, telegram
 
 
@@ -37,6 +38,34 @@ def phone_hash(digits):
     return hmac.digest(os.environ["N8N_WEBHOOK_SECRET"].encode(), digits.encode(), "sha256").hex()
 
 
+def personal_fields(body):
+    try:
+        fields = decrypt_personal_data(body.get("datos_personales_cifrados"))
+    except Exception:
+        raise CheckoutError("No se pudieron validar los datos personales cifrados.") from None
+    if set(fields) != {"telefono", "nombre", "apellido", "cedula"}:
+        raise CheckoutError("Completa teléfono, nombre, apellido y cédula.")
+    phone = fields["telefono"]
+    digits = phone_digits(phone) if isinstance(phone, str) else None
+    if not digits or not phone.startswith("+"):
+        raise CheckoutError("Ingresa tu número con código de país, por ejemplo +57…")
+    for key in ("nombre", "apellido"):
+        value = fields[key]
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 60 or not any(char.isalpha() for char in value):
+            raise CheckoutError("El nombre y apellido deben ser válidos.")
+    identity = fields["cedula"]
+    if not isinstance(identity, str) or not re.fullmatch(r"[0-9]{5,20}", identity.strip()):
+        raise CheckoutError("La cédula debe contener entre 5 y 20 dígitos.")
+    return fields, digits, identity.strip()
+
+
+def cedula_hash(identity):
+    key = os.environ.get("BOLETOAI_CEDULA_HMAC_KEY", "").encode()
+    if len(key) < 32:
+        raise CheckoutError("El servicio de compra no está configurado.")
+    return hmac.digest(key, identity.encode(), "sha256").hex()
+
+
 def bot_config():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     username = os.getenv("TELEGRAM_BOT_USERNAME", "").removeprefix("@")
@@ -47,10 +76,7 @@ def bot_config():
 
 def prepare(body):
     _, username = bot_config()
-    phone = body.get("telefono")
-    digits = phone_digits(phone)
-    if not digits or not phone.startswith("+"):
-        raise CheckoutError("Ingresa tu número con código de país, por ejemplo +57…")
+    _, digits, _ = personal_fields(body)
     quantity, event, locality = (body.get(key) for key in ("cantidad", "evento_id", "localidad"))
     if type(quantity) is not int or not 1 <= quantity <= 6:
         raise CheckoutError("Elige entre 1 y 6 boletas.")
@@ -126,7 +152,7 @@ def authorized(db, body):
     return order
 
 
-def reserve(db, order, name):
+def reserve(db, order, name, identity_hash):
     quote = db.execute("SELECT * FROM cotizaciones WHERE cotizacion_id=%s FOR UPDATE", (order["cotizacion_id"],)).fetchone()
     qty = quote["cantidad"]
     item = db.execute("""SELECT e.nombre_evento,e.fecha_hora,e.recinto,l.precio_base,l.aforo_disponible
@@ -141,12 +167,12 @@ def reserve(db, order, name):
                           ("".join(secrets.choice("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(4)),)).fetchone()["code"]
         saved = db.execute("""INSERT INTO reservas (codigo_reserva,session_id,cotizacion_id,idempotency_key,evento_id,localidad,
                          cantidad,evento_nombre_snapshot,fecha_evento_snapshot,recinto_snapshot,localidad_snapshot,nombre_comprador,
-                         subtotal,tarifa_servicio,iva_servicio,descuento,total_pagar)
-                         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                          subtotal,tarifa_servicio,iva_servicio,descuento,total_pagar,pago_demo_confirmado_en,cedula_hmac)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),%s)
                          ON CONFLICT (codigo_reserva) DO NOTHING RETURNING codigo_reserva""",
                            (code, quote["session_id"], quote["cotizacion_id"], str(order["id"]), quote["evento_id"], quote["localidad"],
                             qty, item["nombre_evento"], item["fecha_hora"], item["recinto"], quote["localidad"], name,
-                            quote["subtotal"], quote["tarifa_servicio"], quote["iva_servicio"], quote["descuento"], quote["total_pagar"])).fetchone()
+                             quote["subtotal"], quote["tarifa_servicio"], quote["iva_servicio"], quote["descuento"], quote["total_pagar"], identity_hash)).fetchone()
         if saved:
             break
     db.execute("UPDATE localidades SET aforo_disponible=aforo_disponible-%s WHERE evento_id=%s AND localidad=%s",
@@ -163,13 +189,26 @@ def confirm(body):
     with connect() as db:
         order = authorized(db, body)
         code = order["codigo_reserva"]
+        if body.get("pago_demo_confirmado") is not True:
+            raise CheckoutError("Confirma explícitamente que autorizas el pago simulado sin cobro.")
+        fields, _, identity = personal_fields(body)
+        full_name = f"{fields['nombre'].strip()} {fields['apellido'].strip()}"
+        identity_hash = cedula_hash(identity)
         if not code:
-            name = body.get("titular")
-            if body.get("confirmacion") is not True or not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
-                raise CheckoutError("Indica el titular y confirma la compra de demostración.")
             if order["vencida"] or not order["chat_verificado"]:
                 raise CheckoutError("Verifica Telegram antes de confirmar y comprueba que la compra no haya vencido.")
-            code = reserve(db, order, name.strip())
+            code = reserve(db, order, full_name, identity_hash)
+        else:
+            saved = db.execute("SELECT cedula_hmac FROM reservas WHERE codigo_reserva=%s", (code,)).fetchone()
+            if not saved:
+                raise CheckoutError("Los datos no coinciden con la compra ya registrada.")
+            if saved["cedula_hmac"] is None:
+                delivered = db.execute("SELECT estado='ENVIADO' AS delivered FROM notificaciones WHERE codigo_reserva=%s",
+                                       (code,)).fetchone()
+                if not delivered or not delivered["delivered"]:
+                    raise CheckoutError("Los datos no coinciden con la compra ya registrada.")
+            elif not hmac.compare_digest(saved["cedula_hmac"], identity_hash):
+                raise CheckoutError("Los datos no coinciden con la compra ya registrada.")
         claimed = db.execute("""UPDATE notificaciones SET estado='ENVIANDO', intentos=intentos+1
                                 WHERE codigo_reserva=%s AND estado IN ('PENDIENTE','FALLIDO') RETURNING destinatario_chat_id""",
                              (code,)).fetchone()
@@ -188,6 +227,8 @@ def confirm(body):
         with connect() as db:
             db.execute("UPDATE notificaciones SET estado=%s, fecha_envio=CASE WHEN %s='ENVIADO' THEN now() END WHERE codigo_reserva=%s",
                        (state, state, code))
+            if state == "ENVIADO":
+                db.execute("UPDATE reservas SET cedula_hmac=NULL WHERE codigo_reserva=%s", (code,))
     return {"reserva": code, "cantidad": len(codes), "entrega": state}
 
 
@@ -224,6 +265,18 @@ async def checkout(request):
         body = json.loads(raw) if len(raw) <= 8192 else None
         if not isinstance(body, dict):
             raise CheckoutError("Solicitud de compra no válida.")
+        forbidden = {"telefono", "titular", "nombre", "apellido", "cedula", "first_name", "last_name", "national_id"}
+
+        def contains_plaintext_personal_key(value):
+            if isinstance(value, dict):
+                return any(key.lower() in forbidden or contains_plaintext_personal_key(child)
+                           for key, child in value.items())
+            if isinstance(value, list):
+                return any(contains_plaintext_personal_key(child) for child in value)
+            return False
+
+        if contains_plaintext_personal_key(body):
+            raise CheckoutError("Los datos personales deben enviarse cifrados.")
         result = await run_in_threadpool(dispatch, body)
         return JSONResponse(result)
     except CheckoutError as exc:

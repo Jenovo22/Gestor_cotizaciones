@@ -12,6 +12,7 @@ Este archivo consolida el documento **Especificación y Arquitectura del Proyect
 - **Actualización del equipo:** desarrollar un sistema independiente en Linux local, consultar fechas, precios y disponibilidad desde una página web, registrar reservas controladas y enviar el boleto mediante Telegram Bot API, no SMTP.
 - **Decisiones de implementación propuestas que este agente debe materializar salvo conflicto documentado:** PostgreSQL como fuente de verdad y memoria persistente, OpenRouter como proveedor inicial de LLM, Docker Compose, cotizaciones persistidas, transacciones atómicas, idempotencia, vinculación segura de Telegram y generación reutilizable de pases. Los detalles de tecnologías, seguridad y esquemas nuevos no son citas literales del PDF.
 - La reserva se entiende como **pre-reserva sin pago real**, según el alcance original. No se emite una entrada pagada ni se garantiza acceso a un evento real.
+- El flujo de compra demo confirma una simulación sin cobro ni proveedor financiero. Teléfono, nombre, apellido y cédula se cifran en Streamlit antes de cruzar n8n; checkout es el único descifrador y la cédula no se persiste en claro.
 - El catálogo inicial será un conjunto de datos sintético y explícitamente identificado como demostración. No presentar sus registros como disponibilidad comercial real.
 
 ### 0.1 Referencias de contexto
@@ -139,8 +140,8 @@ Los nombres de arriba no significan que n8n los consuma automáticamente. Config
 3. El AI Agent interpreta ciudad, fechas, categoría, cantidad, presupuesto, edad y preferencias. Ante ambigüedad relevante, solicita aclaración. Resuelve fechas relativas con zona `America/Bogota` y momento actual.
 4. La herramienta de catálogo devuelve registros reales de la base de demostración, ordenados y filtrados. El agente sintetiza resultados sin inventar atributos. Una búsqueda vacía se comunica como tal.
 5. El usuario selecciona una opción; la herramienta de cotización obtiene precio y cupón de PostgreSQL, calcula y devuelve propuesta persistida con `cotizacion_id`, vigencia y desglose. No reservar en esta etapa.
-6. Streamlit muestra propuesta, campos de comprador, confirmación explícita y vinculación Telegram. El usuario inicia el bot si aún no está vinculado. El formulario debe mostrar el total y que no se ejecutará ningún pago.
-7. La app envía `accion=confirmar_prereserva`, `confirmacion_explicita=true`, `cotizacion_id` y clave de idempotencia. La rama de escritura no depende del texto del LLM.
+6. Streamlit muestra propuesta, solicita teléfono y datos del titular, los cifra antes de n8n y requiere vinculación Telegram. El formulario muestra el total y declara que es una simulación sin cobro.
+7. La app envía el sobre `datos_personales_cifrados` y, al confirmar, `pago_demo_confirmado=true`. La rama determinista no depende del texto del LLM; rechaza PII en claro y descifra solo en checkout.
 8. PostgreSQL valida y reconsulta datos, bloquea la fila de inventario, comprueba aforo y precio, inserta reserva y descuenta cupos atómicamente. También registra la notificación pendiente. En caso de conflicto no cambia aforo ni crea reserva parcial.
 9. n8n devuelve resultado confirmado con identificador y datos autoritativos. Streamlit muestra el código y genera el pase descargable. El workflow de entrega obtiene/genera PDF y lo envía al chat verificado.
 10. El estado de envío puede ser pendiente, enviado o fallido. Si Telegram falla, la reserva permanece confirmada y se puede reintentar la notificación sin volver a reservar.

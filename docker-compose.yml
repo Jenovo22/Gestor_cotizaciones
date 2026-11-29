@@ -64,6 +64,9 @@ services:
       BOLETOAI_CHECKOUT_URL: http://n8n:5678/webhook/boletoai-compra
       N8N_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:?Set N8N_WEBHOOK_SECRET in .env}
       BOLETOAI_CHAT_SIGNING_KEY: ${BOLETOAI_CHAT_SIGNING_KEY:?Set BOLETOAI_CHAT_SIGNING_KEY in .env}
+      BOLETOAI_PERSONAL_PUBLIC_KEY: /run/secrets/personal-data-public.pem
+    volumes:
+      - ./.local/secrets/personal-data-public.pem:/run/secrets/personal-data-public.pem:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).close()"]
       interval: 10s
@@ -75,6 +78,9 @@ services:
       context: .
       dockerfile: app/Dockerfile
     command: ["python", "-m", "uvicorn", "app.checkout_api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    user: "${BOLETOAI_CHECKOUT_UID:?Set BOLETOAI_CHECKOUT_UID to the host owner UID of .local/secrets}"
+    env_file:
+      - ./.local/secrets/checkout.env
     restart: unless-stopped
     depends_on:
       postgres:
@@ -86,6 +92,9 @@ services:
       N8N_CHAT_WEBHOOK_URL: http://n8n:5678/webhook/boletoai-agente
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      BOLETOAI_PERSONAL_PRIVATE_KEY: /run/secrets/personal-data-private.pem
+    volumes:
+      - ./.local/secrets/personal-data-private.pem:/run/secrets/personal-data-private.pem:ro
 
 volumes:
   postgres_data:

@@ -24,7 +24,9 @@ Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, 
 | Cotización | Persistida, ligada a sesión y con vigencia técnica propuesta de 15 minutos; no retiene aforo. |
 | Confirmación | Rama fuera del agente; función SQL transaccional futura con bloqueo de localidad, validación y clave idempotente. |
 | Credenciales | `.env` local ignorado; credenciales de proveedor/DB se configuran en n8n y no se exportan en JSON. |
-| Datos personales | Ningún dato personal en seed, logs de evidencia o prompt si no es necesario. |
+| Datos personales | Streamlit cifra los campos con AES-GCM + RSA-OAEP antes de n8n; la clave privada solo está montada en checkout. Cédula nunca en claro en DB; HMAC temporal se borra tras entrega exitosa. |
+| Compra demo | Simulación explícita sin cobro/proveedor; checkout exige `pago_demo_confirmado=true` y datos personales cifrados. |
+| Claves de compra | Tras instalar requirements, generar una sola vez con `.venv/bin/python scripts/generate_personal_data_keys.py`; script no sobrescribe y guarda privada/HMAC en `.local/secrets` con permisos restringidos. Iniciar Compose como `BOLETOAI_CHECKOUT_UID="$(id -u)" docker compose up -d` para que checkout lea la clave privada montada 0600 como el propietario host. No ejecutar automáticamente ni durante pruebas de esta tarea. |
 | Despliegue | Compose local, puertos enlazados a loopback; evitar `latest` y no usar configuración Codespaces. |
 
 ## Límites de seguridad
@@ -34,6 +36,7 @@ Streamlit es cliente delgado y no se conecta a PostgreSQL. n8n orquesta agente, 
 - El renderer acepta un snapshot confirmado y no decide precio ni registra reservas.
 - El chat_id de Telegram se obtiene solo de un vínculo verificado; nunca del navegador.
 - Credenciales, tokens y datos personales no aparecen en workflows JSON, fixtures ni evidencia.
+- El workflow de compra valida y reenvía solamente el sobre cifrado; no se conecta al AI Agent y deshabilita la retención de progreso/ejecuciones.
 
 ## Verificación
 

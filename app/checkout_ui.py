@@ -3,6 +3,11 @@ import os
 import requests
 import streamlit as st
 
+from app.personal_data import encrypt_personal_data
+
+
+PERSONAL_WIDGET_KEYS = ("checkout_phone", "checkout_first_name", "checkout_last_name", "checkout_national_id")
+
 
 def call_checkout(key, action, **fields):
     url = os.getenv("BOLETOAI_CHECKOUT_URL", "http://localhost:5678/webhook/boletoai-compra")
@@ -20,6 +25,43 @@ def call_checkout(key, action, **fields):
     if "error" in result:
         st.error(result["error"])
         return None
+    return result
+
+
+def _prepare_purchase(key):
+    state = st.session_state
+    event = state.checkout_events[state.checkout_event_selection]
+    personal = {"telefono": state.checkout_phone.strip(), "nombre": state.checkout_first_name.strip(),
+                "apellido": state.checkout_last_name.strip(), "cedula": state.checkout_national_id.strip()}
+    try:
+        encrypted = encrypt_personal_data(personal)
+    except (OSError, ValueError):
+        encrypted = None
+        st.error("No está configurado el cifrado de datos personales.")
+    finally:
+        for widget_key in PERSONAL_WIDGET_KEYS:
+            state[widget_key] = ""
+    if encrypted is None:
+        return
+    result = call_checkout(key, "preparar", evento_id=event["evento_id"], localidad=event["localidad"],
+                           cantidad=state.checkout_quantity, datos_personales_cifrados=encrypted)
+    if result:
+        result["datos_personales_cifrados"] = encrypted
+        state.checkout_order = result
+
+
+def _store_receipt(order, result):
+    order["recibo"] = result
+    if result.get("entrega") == "ENVIADO":
+        order.pop("datos_personales_cifrados", None)
+
+
+def retry_delivery(key, order):
+    result = call_checkout(key, "confirmar", pago_demo_confirmado=True,
+                           datos_personales_cifrados=order["datos_personales_cifrados"],
+                           compra=order["compra"], acceso=order["acceso"])
+    if result:
+        _store_receipt(order, result)
     return result
 
 
@@ -41,21 +83,21 @@ def render_checkout(key, cop):
         if not order and events:
             labels = [f"{row['nombre_evento']} · {row['ciudad']} · {row['localidad']}" for row in events]
             with st.form("prepare_checkout", clear_on_submit=True):
-                selected = st.selectbox("Evento y localidad", range(len(events)), format_func=labels.__getitem__)
-                quantity = st.number_input("Cantidad de boletas", min_value=1, max_value=6, value=1, step=1)
-                phone = st.text_input("Tu número de Telegram con código de país", placeholder="+57…", max_chars=30, type="password")
-                if st.form_submit_button("Preparar compra"):
-                    event = events[selected]
-                    result = call_checkout(key, "preparar", evento_id=event["evento_id"], localidad=event["localidad"],
-                                           cantidad=quantity, telefono=phone.strip())
-                    if result:
-                        state.checkout_order = result
-                        st.rerun()
+                st.selectbox("Evento y localidad", range(len(events)), format_func=labels.__getitem__,
+                             key="checkout_event_selection")
+                st.number_input("Cantidad de boletas", min_value=1, max_value=6, value=1, step=1,
+                                key="checkout_quantity")
+                st.text_input("Tu número de Telegram con código de país", placeholder="+57…", max_chars=30,
+                              type="password", key="checkout_phone")
+                st.text_input("Nombre", max_chars=60, key="checkout_first_name")
+                st.text_input("Apellido", max_chars=60, key="checkout_last_name")
+                st.text_input("Cédula", max_chars=30, type="password", key="checkout_national_id")
+                st.form_submit_button("Preparar compra", on_click=_prepare_purchase, args=(key,))
 
         if not order:
             return
         auth = {"compra": order["compra"], "acceso": order["acceso"]}
-        st.text(f"{order['cantidad']} boleta(s) · Total de demostración: {cop(order['total'])}")
+        st.text(f"{order['cantidad']} boleta(s) · Total de demostración: {cop(order['total'])} · Sin cobro")
         receipt = order.get("recibo")
         if not receipt:
             st.link_button("Abrir el bot de Telegram", order["enlace"])
@@ -70,15 +112,15 @@ def render_checkout(key, cop):
                         st.info("Todavía no se ha verificado el contacto.")
             if order.get("verificado"):
                 with st.form("confirm_checkout", clear_on_submit=True):
-                    name = st.text_input("Titular", max_chars=120)
-                    approved = st.checkbox("Confirmo el descuento de cupos y el envío de los QR. No se realizará un cobro.")
-                    if st.form_submit_button("Confirmar compra demo"):
-                        if not approved or not name.strip():
-                            st.warning("Completa el titular y marca la confirmación.")
+                    approved = st.checkbox("Confirmo el registro de la compra demo. Es una simulación, no se realizará ningún cobro.")
+                    if st.form_submit_button("Confirmar pago simulado (sin cobro)"):
+                        if not approved:
+                            st.warning("Marca la confirmación explícita del pago simulado.")
                         else:
-                            result = call_checkout(key, "confirmar", titular=name.strip(), confirmacion=True, **auth)
+                            result = call_checkout(key, "confirmar", pago_demo_confirmado=True,
+                                                   datos_personales_cifrados=order["datos_personales_cifrados"], **auth)
                             if result:
-                                order["recibo"] = result
+                                _store_receipt(order, result)
                                 st.rerun()
         else:
             st.success(f"Reserva demo {receipt['reserva']} · {receipt['cantidad']} QR generados")
@@ -87,13 +129,15 @@ def render_checkout(key, cop):
             elif receipt["entrega"] == "FALLIDO":
                 st.warning("Telegram rechazó el envío. La reserva sigue confirmada.")
                 if st.button("Reintentar envío"):
-                    result = call_checkout(key, "confirmar", **auth)
+                    result = retry_delivery(key, order)
                     if result:
-                        order["recibo"] = result
                         st.rerun()
             else:
                 st.info("Telegram no ha confirmado el envío. Revisa el chat antes de solicitar ayuda.")
 
         if st.button("Preparar otra compra"):
+            for widget_key in PERSONAL_WIDGET_KEYS:
+                state.pop(widget_key, None)
+            order.pop("datos_personales_cifrados", None)
             state.pop("checkout_order", None)
             st.rerun()

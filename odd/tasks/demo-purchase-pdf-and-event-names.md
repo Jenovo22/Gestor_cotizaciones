@@ -1,0 +1,53 @@
+# Demo purchase PDF and event names
+
+## Objective
+
+Complete the demo purchase flow with an explicit simulated-payment confirmation, collect ticket-holder details, deliver a PDF containing one QR per ticket to the verified Telegram chat, and show human-readable catalog event names to the user and bot.
+
+## Problem and rationale
+
+The current checkout skips any payment step and reserves demo inventory immediately after confirmation. It sends QR PNGs rather than a ticket PDF. The catalog already has 12 distinct human-readable event names, but the chat evidence formatter can return only `DEMO-00x` IDs, which the UI then displays as the event name.
+
+## Scope and decisions
+
+- Payment is **simulated only**: no gateway, card details, financial transaction, or real payment status. Keep truthful UI text that the catalog/tickets are demo and no money is charged; never represent synthetic offers as real.
+- The user explicitly chose not to store national ID in clear text and requires the purchase request to remain behind n8n. Because n8n may retain webhook bodies, encrypt all personal fields (phone, first/last name, cédula) in Streamlit before they enter n8n, using a fresh AES-GCM key wrapped by an RSA-OAEP public key. Mount the public key only in `app`, the private key only in `checkout`, and neither in n8n. Checkout decrypts only for validation/PDF, never persists raw cédula, and may retain a keyed HMAC fingerprint for retry consistency. Never log raw data or forward it to the AI Agent.
+- Ticket PDF includes first name, last name, national ID, event, locality, unique ticket code, and one QR per ticket. Use a single PDF with one page per ticket, sent once as a Telegram document to the previously verified private chat.
+- Keep purchase writes in deterministic checkout/PostgreSQL, outside the AI Agent. Confirm simulated purchase only after the explicit UI action and a server-validated no-charge acknowledgment; preserve the current atomic reservation/stock behavior and never reserve twice on delivery retry.
+- Treat uncertain Telegram delivery as uncertain; never automatically resend and risk duplicate documents.
+- Event names are already human-readable in the seed and synthetic. Preserve `DEMO-001` through `DEMO-012` as stable internal IDs and include `nombre_evento` (plus useful display fields) in bot/dashboard evidence. Keep demo labeling visible; do not rename rows to real event claims.
+- Do not call Telegram or a payment provider in tests; no real purchases, contacts, or credentials.
+
+## Work units
+
+- [ ] DPP-01 — Add hybrid personal-data encryption in Streamlit, private-key decryption only in checkout, server-validated demo-payment authorization, and personal details. Persist no raw cédula; use a keyed HMAC for retry consistency. Route: delegated direct writer; trigger evidence: non-trivial UI, API, key management, database migration, and tests.
+- [ ] DPP-02 — Generate a multipage PDF with one unique QR per ticket and deliver it via Telegram `sendDocument`; preserve idempotency and safe retry behavior. Keep renderer shared/testable.
+- [ ] DPP-03 — Return seeded `nombre_evento` and other user-facing catalog fields to the chat evidence/dashboard while preserving event IDs as internal keys.
+
+## Acceptance criteria
+
+- User can review a quote, authorize a demo purchase, enter first/last name, national ID, and the phone used for Telegram verification, then explicitly confirm the no-charge simulated payment.
+- The server rejects confirmation without explicit demo-payment authorization and valid required personal fields; only ciphertext for phone/name/surname/cédula traverses n8n.
+- Only after that authorization does the existing deterministic transaction reserve capacity and create the same stable ticket IDs; delivery retries do not create a second reservation or decrement stock again.
+- A Telegram delivery retry re-sends the simulated-payment acknowledgment and encrypted personal-data envelope; checkout verifies the same cédula HMAC and does not reserve again.
+- A PDF contains the purchaser's first/last name and national ID, event/locality, one distinct QR/code per ticket, and a truthful demo/no-charge mark. Telegram delivery is one document, not separate PNG photos.
+- Raw personal fields are encrypted before n8n; raw national ID is never logged or persisted and is decrypted only in checkout to create/send the PDF. A keyed HMAC fingerprint may be retained only to validate the same ID on delivery retry; the private key is not mounted into n8n.
+- Open-ended event discovery displays the descriptive seeded event name instead of `DEMO-00x`; internal IDs and all quote/reservation references remain unchanged.
+- No real-payment provider integration, live payment, or unmocked Telegram delivery is added.
+
+## Verification and progress
+
+- DPP-01 implementation has been parent-tested and independently reviewed with no blockers; local work-unit commit is pending. DPP-02 (PDF/Telegram document) and DPP-03 (event-name evidence) remain unimplemented.
+- Bounded DPP-01 retry/key-generation corrections and regressions are implemented and verified with the unit suite and isolated database harness; parent verification is complete and commit is pending. No keygen was run and no deployment occurred.
+
+- Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; one checkout database test is skipped unless its local fixture is enabled.
+- Focused database regression: `bash scripts/db_test_isolated.sh`; add migration `007` and transactional SQL tests only if a schema change is needed.
+- Add unit tests for PDF page count, QR uniqueness/decoding, accented/long names, ID redaction/storage policy, consent gating, no double reservation, Telegram `sendDocument` mock, retry behavior, and event-name evidence.
+- Do not use `.env` values in output. Do not run actual Telegram or payment-provider requests.
+- Route: delegated direct implementation; understanding/writing crosses `app/checkout_ui.py`, `app/checkout_api.py`, `app/telegram_checkout.py`, asymmetric-key helper/setup, DB migration/tests, n8n checkout workflow, dashboard evidence, SPEC/PLAN/TASKS, and docs. Single writer; no parallel writers.
+- TDD is not configured. Delivery strategy `ask-on-risk`; chain strategy is `stacked-to-main` only if PR slicing is later authorized. DPP-01 is 706 changed lines because encrypted PII transport, consent gating, migration, docs, and regression tests form one coherent security boundary; splitting it would leave incomplete states. The 400-line heuristic is advisory, not a cap. Current branch is `fix/chat-session-reviewable`; no push/PR is authorized.
+- Engram mirror is pending until session registration succeeds; local document is authoritative meanwhile.
+
+## Next step
+
+Implement DPP-01–03, run offline/mocked and isolated DB tests, independently verify privacy/idempotency, then commit and deploy locally. Do not send actual Telegram documents or perform real purchases.
