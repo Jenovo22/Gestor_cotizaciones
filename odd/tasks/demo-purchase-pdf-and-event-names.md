@@ -24,13 +24,13 @@ The current checkout skips any payment step and reserves demo inventory immediat
 - [x] DPP-02 — Generate a multipage PDF with one unique QR per ticket and deliver it via Telegram `sendDocument`; preserve idempotency and safe retry behavior. Commit `4dcda06`; tests and independent review passed. No real Telegram delivery was attempted.
 - [x] DPP-03 — Return seeded `nombre_evento` and other user-facing catalog fields to the chat evidence/dashboard while preserving event IDs as internal keys. Commit `d114481`; names are synthetic and retain their `(DEMO)` label; IDs remain stable.
 - [x] DPP-04 — Add safe checkout-workflow update support, preserving its header credential and encrypted-data contract. Require exactly one named credential and fail closed if workflow ID/name or credential ID differs. Core commit `ba61b38`; export-capture fix commit `cd3208d`; checkout workflow update, publish, and restart succeeded locally.
-- [ ] DPP-05 — Chat purchase requests now direct users to **Comprar boletas de demostración**, explain the no-charge synthetic demo, and keep all purchase operations outside the AI Agent. Offline contract regression covers wording, prompt parity, and tool boundaries; pending local commit and republish.
+- [x] DPP-05 — Chat purchase requests direct users to **Comprar boletas de demostración**, explain the no-charge synthetic demo, and keep purchase operations outside the AI Agent. Commit `6f2f1bb`; prompt/tool-boundary regression passed and the chat workflow was republished locally.
 
 ## Local deployment status
 
-- DPP-04 and the local demo deployment are complete. The implementation/export-capture fix is recorded in commit `cd3208d`.
+- DPP-01–05 and the local demo deployment are complete. The checkout publisher fix is in `cd3208d`; the purchase-chat handoff is in `6f2f1bb`.
 - Migration `007` was applied and the local personal-data keys were generated. App and checkout were rebuilt; the chat and checkout n8n workflows were imported/published and n8n restarted. The checkout update used `--update`, retained the stable workflow ID, and preserved the existing credential bindings.
-- Workflow and credential readback passed; app and n8n health endpoints are OK. These checks confirm local deployment only: no real purchase or payment-provider operation occurred, no Telegram message/document was sent, and live ticket/PDF delivery was not tested.
+- Workflow and credential readback passed; both chat and checkout workflows are active, and app/n8n health endpoints are OK. This confirms local deployment only: no real purchase/payment-provider operation occurred, no Telegram message/document was sent, and live ticket/PDF delivery was not tested.
 
 ## Acceptance criteria
 
@@ -47,7 +47,7 @@ The current checkout skips any payment step and reserves demo inventory immediat
 
 ## Verification and progress
 
-- DPP-01–04 are committed as `a4eb38b`, `4dcda06`, `d114481`, `ba61b38`, and `cd3208d`; all have offline checks and independent review. DPP-03 changed no seed or migration.
+- DPP-01–05 are committed as `a4eb38b`, `4dcda06`, `d114481`, `ba61b38`, `cd3208d`, and `6f2f1bb`; all have offline checks and independent review. DPP-03 changed no seed or migration.
 - DPP-01 retry/key-generation regressions passed. Full unit suite: 38 passed, 1 existing database integration test skipped. `bash scripts/db_test_isolated.sh` passed including migration 007/HMAC constraints. No real payment/Telegram operation occurred.
 
 - Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; one checkout database test is skipped unless its local fixture is enabled.
@@ -65,4 +65,4 @@ The current checkout skips any payment step and reserves demo inventory immediat
 
 ## Next step
 
-The user authorized the chat handoff correction. DPP-05 code/tests are local; commit and republish are pending. Dashboard: `http://localhost:8501`; no actual Telegram document or payment has been sent. Engram mirror is pending; this document remains authoritative meanwhile.
+The demo flow and chat handoff are deployed. Dashboard: `http://localhost:8501`; no actual Telegram document or payment has been sent. Engram mirror is pending; this document remains authoritative meanwhile.
