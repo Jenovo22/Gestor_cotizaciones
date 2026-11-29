@@ -20,9 +20,9 @@ Quotes are currently displayed in the dashboard, but there is no action to send 
 
 ## Work units
 
-- [ ] TQD-01 — Add a quote-delivery intent model/migration and checkout actions that authorize one quote/session, expire with the quote, and bind to the user-started private chat.
-- [ ] TQD-02 — Add the opt-in dashboard action and n8n contract forwarding; after a valid Start, format the persisted quote as plain text and send via Telegram `sendMessage`.
-- [ ] TQD-03 — Add offline, isolated database and mocked Telegram regressions for quote ownership, session isolation, Start binding, phone-free behavior, expiry, replay/idempotency, message content, and definite/uncertain outcomes.
+- [x] TQD-01 — Add a quote-delivery intent model/migration and checkout actions that authorize one quote/session, expire with the quote, and bind to the user-started private chat.
+- [x] TQD-02 — Add the opt-in dashboard action and n8n contract forwarding; after a valid Start, format the persisted quote as plain text and send via Telegram `sendMessage`.
+- [x] TQD-03 — Add offline, isolated database and mocked Telegram regressions for quote ownership, session isolation, Start binding, phone-free behavior, expiry, replay/idempotency, message content, and definite/uncertain outcomes. Commit `39c64a2`.
 
 ## Acceptance criteria
 
@@ -36,7 +36,7 @@ Quotes are currently displayed in the dashboard, but there is no action to send 
 ## Verification and progress
 
 - Existing suite: `.venv/bin/python -m unittest discover -s tests -v`; isolated PostgreSQL harness: `bash scripts/db_test_isolated.sh`. New SQL behavior must have numbered transactional migration and test coverage.
-- Local implementation is parent-tested and independently reviewed with no blockers; TQD-01–03 remain pending work-unit commit and local deployment. Observed checks: full unittest suite **49 passed, 1 skipped** (the existing database-dependent purchase case); isolated PostgreSQL harness passed all migrations and SQL tests including `tqd01_quote_delivery.sql`; checkout JSON/Code-node JavaScript, shell syntax and `git diff --check` passed. No live Telegram/provider request or non-isolated database write was made.
+- TQD-01–03 are committed as `39c64a2` and parent-tested/independently reviewed with no blockers. Full unittest suite ran 49 tests: 48 passed, 1 existing database integration test skipped. Isolated PostgreSQL harness passed all migrations and SQL tests including `tqd01_quote_delivery.sql`; checkout JSON/Code-node JavaScript, shell syntax and `git diff --check` passed. No live Telegram/provider request or non-isolated database write was made.
 - Mock all Telegram methods. No live Telegram send or quote delivery without a separate explicit authorization.
 - TDD is not configured. Route is delegated direct implementation because work crosses chat UI/state, n8n checkout contract, API, Telegram update polling, migration and tests. Single writer, no parallel writers.
 - Delivery strategy `ask-on-risk`; current staged work unit is 468 authored changed lines (advisory, not a cap). User selected chain strategy `stacked-to-main` if PRs are later authorized; no push/PR is authorized now. Current branch: `fix/chat-session-reviewable`.
@@ -44,4 +44,4 @@ Quotes are currently displayed in the dashboard, but there is no action to send 
 
 ## Next step
 
-Commit and deploy the quote-delivery workflow locally; keep live Telegram delivery unauthorized unless explicitly requested.
+Deploy the quote-delivery workflow locally and verify health; keep live Telegram delivery unauthorized unless explicitly requested.
