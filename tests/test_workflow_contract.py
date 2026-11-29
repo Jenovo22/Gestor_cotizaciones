@@ -1,6 +1,8 @@
 import json
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / "n8n" / "workflow.json"
 PROMPT_PATH = ROOT / "n8n" / "prompts" / "agent_system.md"
 CHECKOUT_PATH = ROOT / "n8n" / "checkout.json"
+CHECKOUT_MERGE = ROOT / "scripts" / "merge_checkout_workflow.js"
+CHECKOUT_CREDENTIAL = ROOT / "scripts" / "resolve_checkout_credential.js"
 
 
 class WorkflowContractTests(unittest.TestCase):
@@ -108,6 +112,127 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(checkout["connections"]["Webhook compra demo"]["main"][0][0]["node"],
                          "Validar contrato de compra")
         self.assertNotRegex(json.dumps(checkout), r"(?i)private[-_]key|cedula_hmac|BOLETOAI_CEDULA_HMAC_KEY")
+
+    def test_checkout_update_merge_preserves_only_required_credential_bindings_offline(self):
+        template = json.loads(CHECKOUT_PATH.read_text(encoding="utf-8"))
+        serialized_template = json.dumps(template)
+        self.assertNotIn("credentials", serialized_template)
+        self.assertNotRegex(serialized_template, r"(?i)(secret|token|private[-_]key)")
+        existing = json.loads(json.dumps(template))
+        existing["nodes"][0]["credentials"] = {
+            "httpHeaderAuth": {"id": "synthetic-credential-id", "name": "BoletoAI Webhook Header"}
+        }
+        existing["nodes"][2]["credentials"] = {
+            "httpHeaderAuth": {"id": "synthetic-credential-id", "name": "BoletoAI Webhook Header"}
+        }
+        existing["nodes"][1]["credentials"] = {"unrelated": {"id": "must-not-copy", "name": "Other"}}
+        # Synthetic exports keep this regression fully offline; it never accesses n8n or PostgreSQL.
+        with tempfile.TemporaryDirectory() as directory:
+            existing_path = Path(directory) / "existing.json"
+            existing_path.write_text(json.dumps(existing), encoding="utf-8")
+            result = subprocess.run(
+                ["node", str(CHECKOUT_MERGE), "update", "synthetic-credential-id",
+                 "BoletoAI Webhook Header", str(existing_path)],
+                input=serialized_template, capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        merged = json.loads(result.stdout)
+        nodes = {node["name"]: node for node in merged["nodes"]}
+        self.assertEqual(nodes["Webhook compra demo"]["credentials"]["httpHeaderAuth"]["id"], "synthetic-credential-id")
+        self.assertEqual(nodes["Servicio de compra"]["credentials"]["httpHeaderAuth"]["id"], "synthetic-credential-id")
+        self.assertNotIn("credentials", nodes["Validar contrato de compra"])
+        self.assertNotIn("must-not-copy", result.stdout)
+
+        install = subprocess.run(
+            ["node", str(CHECKOUT_MERGE), "install", "synthetic-credential-id",
+             "BoletoAI Webhook Header"],
+            input=serialized_template, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(install.returncode, 0, install.stderr)
+        installed_nodes = {node["name"]: node for node in json.loads(install.stdout)["nodes"]}
+        self.assertEqual(installed_nodes["Webhook compra demo"]["credentials"]["httpHeaderAuth"]["id"],
+                         "synthetic-credential-id")
+        self.assertEqual(installed_nodes["Servicio de compra"]["credentials"]["httpHeaderAuth"]["id"],
+                         "synthetic-credential-id")
+        self.assertNotIn("credentials", installed_nodes["Validar contrato de compra"])
+
+        conflicting = dict(existing, id="different-workflow-id")
+        with tempfile.TemporaryDirectory() as directory:
+            existing_path = Path(directory) / "conflict.json"
+            existing_path.write_text(json.dumps(conflicting), encoding="utf-8")
+            refused = subprocess.run(
+                ["node", str(CHECKOUT_MERGE), "update", "synthetic-credential-id",
+                 "BoletoAI Webhook Header", str(existing_path)],
+                input=serialized_template, capture_output=True, text=True, check=False,
+            )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("different ID", refused.stderr)
+
+        existing["nodes"][0]["credentials"]["httpHeaderAuth"]["id"] = "stale-synthetic-id"
+        with tempfile.TemporaryDirectory() as directory:
+            existing_path = Path(directory) / "stale-credential.json"
+            existing_path.write_text(json.dumps(existing), encoding="utf-8")
+            refused = subprocess.run(
+                ["node", str(CHECKOUT_MERGE), "update", "synthetic-credential-id",
+                 "BoletoAI Webhook Header", str(existing_path)],
+                input=serialized_template, capture_output=True, text=True, check=False,
+            )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("does not match the resolved credential", refused.stderr)
+
+    def test_checkout_credential_lookup_requires_exactly_one_row_offline(self):
+        for rows, expected in (([], False), (["only-synthetic-id"], True),
+                               (["synthetic-id-a", "synthetic-id-b"], False)):
+            with self.subTest(row_count=len(rows)):
+                result = subprocess.run(
+                    ["node", str(CHECKOUT_CREDENTIAL)], input=json.dumps(rows),
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode == 0, expected)
+                if expected:
+                    self.assertEqual(result.stdout, "only-synthetic-id")
+                else:
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("exactly one", result.stderr)
+
+    def test_checkout_publisher_refuses_stable_id_with_wrong_name_before_n8n(self):
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            docker_stub = temp / "docker"
+            calls_path = temp / "docker-calls.txt"
+            forbidden_path = temp / "n8n-command-reached"
+            docker_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$*\" >> \"$DOCKER_CALLS\"\n"
+                "if [[ ${4:-} == n8n || ( ${2:-} == restart && ${3:-} == n8n ) ]]; then\n"
+                "  : > \"$N8N_REACHED\"\n"
+                "  exit 99\n"
+                "fi\n"
+                "if [[ $* == *credentials_entity* ]]; then\n"
+                "  printf '%s\\n' '[\"synthetic-credential-id\"]'\n"
+                "elif [[ $* == *workflow_entity* ]]; then\n"
+                "  printf '%s\\t%s\\n' 'BoletoAIDemoCheckout' 'Unexpected synthetic workflow name'\n"
+                "else\n"
+                "  exit 98\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+            docker_stub.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{temp}:{env['PATH']}"
+            env["DOCKER_CALLS"] = str(calls_path)
+            env["N8N_REACHED"] = str(forbidden_path)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts" / "publish_checkout.sh"), "--update"],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("stable checkout ID with unexpected workflow name", result.stderr)
+            self.assertFalse(forbidden_path.exists())
+            calls = calls_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all("postgres" in call for call in calls))
 
     def test_workflow_connections_reach_agent_and_webhook_responses(self):
         connections = self.workflow["connections"]
