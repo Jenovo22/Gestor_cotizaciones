@@ -19,7 +19,16 @@ Las dos herramientas de entrega llaman al endpoint interno autenticado `checkout
 
 El JSON del repositorio no contiene secretos ni IDs locales. Configura las credenciales de modelo y memoria en n8n. `scripts/n8n_import.sh` consulta la credencial por nombre y tipo, exige exactamente una mediante `scripts/resolve_checkout_credential.js`, y compara ese ID con los nodos protegidos del workflow checkout antes de asociarla exclusivamente a `preparar_entrega_cotizacion` y `estado_entrega_cotizacion`. La importación se detiene si falta, está duplicada o no coincide exactamente. Los fixtures de regresión usan IDs sintéticos; no importan ni publican workflows.
 
-La importación no publica ni reinicia workflows. No ejecutar el importador durante esta tarea; el despliegue requiere revisión y consentimiento posterior. Mantén el webhook de chat accesible solo a través del proxy interno de checkout y no expongas n8n a redes externas.
+`scripts/n8n_import.sh --update` importa el workflow de chat y conserva las credenciales existentes; luego publica el ID estable con `n8n publish:workflow`. `scripts/publish_checkout.sh --update` actualiza el contrato quote-only, conserva sus dos credenciales, publica el workflow checkout y reinicia n8n. Para reconstruir la app y checkout, Compose requiere el UID dueño de `.local/secrets`; se puede proporcionar solo al comando sin agregarlo a `.env`:
+
+```bash
+BOLETOAI_CHECKOUT_UID="$(stat -c '%u' .local/secrets)" docker compose up -d --build app checkout
+bash scripts/n8n_import.sh --update
+docker exec boletoai-n8n-1 n8n publish:workflow --id=b0a00000-0000-4000-8000-000000000014
+BOLETOAI_CHECKOUT_UID="$(stat -c '%u' .local/secrets)" bash scripts/publish_checkout.sh --update
+```
+
+Mantén el webhook de chat accesible solo a través del proxy interno de checkout y no expongas n8n a redes externas.
 
 ## Acciones de compra históricas
 
