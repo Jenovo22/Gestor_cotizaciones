@@ -10,12 +10,12 @@ Este archivo consolida el documento **Especificación y Arquitectura del Proyect
 
 - **Base original:** Streamlit como cliente delgado; n8n como orquestador y motor agéntico; fuente de verdad PostgreSQL o Google Sheets; memoria por sesión; herramientas de consulta y cálculo; confirmación explícita; pre-reserva con descuento de aforo; notificación de respaldo y pase QR/PDF; SDD y evidencias.
 - **Actualización del equipo:** desarrollar un sistema independiente en Linux local, consultar fechas, precios y disponibilidad desde una página web, registrar reservas controladas y enviar el boleto mediante Telegram Bot API, no SMTP.
-- **Decisiones de implementación propuestas que este agente debe materializar salvo conflicto documentado:** PostgreSQL como fuente de verdad y memoria persistente, OpenRouter como proveedor inicial de LLM, Docker Compose, cotizaciones persistidas, transacciones atómicas, idempotencia, vinculación segura de Telegram y generación reutilizable de pases. Los detalles de tecnologías, seguridad y esquemas nuevos no son citas literales del PDF.
+- **Decisiones de implementación propuestas que este agente debe materializar salvo conflicto documentado:** PostgreSQL como fuente de verdad y memoria persistente, OpenRouter como único modelo conectado actualmente (Gemini queda conservado pero desconectado temporalmente por petición del usuario), Docker Compose, cotizaciones persistidas, transacciones atómicas e idempotencia. Los detalles de tecnologías, seguridad y esquemas nuevos no son citas literales del PDF.
 - La reserva se entiende como **pre-reserva sin pago real**, según el alcance original. No se emite una entrada pagada ni se garantiza acceso a un evento real.
 - El flujo de compra demo confirma una simulación sin cobro ni proveedor financiero. Teléfono, nombre, apellido y cédula se cifran en Streamlit antes de cruzar n8n; checkout es el único descifrador y la cédula no se persiste en claro.
 - El catálogo inicial será un conjunto de datos sintético y explícitamente identificado como demostración. No presentar sus registros como disponibilidad comercial real.
 
-El alcance activo queda limitado a descubrimiento, cotización y entrega opcional de cotizaciones. El AI Agent de n8n orquesta catálogo, cálculo exacto y las tools restringidas de preparar/consultar entrega. Las tools reciben solo `cotizacion_id` del modelo; la sesión viene del contexto validado y la acción está fija en el nodo. El enlace se crea únicamente tras una solicitud explícita. La persona pulsa Start en Telegram y luego vuelve al chat para decir “ya inicié”; el agente llama estado/poll y checkout envía al chat privado validado un resumen construido desde datos persistidos. No se solicita teléfono ni se permite al modelo indicar destinatario, importe o texto de envío. Compras, reservas y tickets QR/PDF quedan inactivos; se conservan código y datos históricos, pero no hay formulario ni acciones de preparación/confirmación disponibles.
+El alcance activo comprende descubrimiento, cotización exacta y envío opcional de un PDF de cotización al chat Telegram fijo de demostración. Ante una solicitud, el agente pide nombre completo y confirmación explícita; checkout valida cotización/sesión, usa `TELEGRAM_CHAT_ID` configurado en `.env`, genera un PDF con códigos únicos y QR por entrada, y envía mediante `sendDocument`. No se piden teléfonos, no se usan enlaces temporales ni polling de Start. El envío no crea compras, reservas ni una entrada válida; no hay cobros. El estado en Streamlit se basa en la respuesta real de Telegram.
 
 ### 0.1 Referencias de contexto
 
@@ -129,6 +129,7 @@ OPENROUTER_API_KEY=
 OPENROUTER_MODEL=
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_BOT_USERNAME=
+TELEGRAM_CHAT_ID=
 TICKET_RENDERER_SECRET=
 APP_SESSION_SECRET=
 ```
@@ -413,28 +414,18 @@ La seguridad no depende del prompt: credenciales separadas, consultas parametriz
 
 ## 8. Telegram Bot API
 
-### 8.1 Alta y vinculación
+### 8.1 Chat fijo de demostración
 
-Crear bot mediante BotFather (`/newbot`) desde una cuenta del equipo. Configurar el token en gestor de credenciales/entorno privado. No generar ni inventar tokens; solicitar al equipo su configuración cuando sea necesario. El usuario debe iniciar interacción con el bot antes de que este pueda escribirle.
-
-Flujo local sin URL pública:
-
-1. Desde la web, el cliente pulsa «Vincular Telegram». n8n genera un token aleatorio URL-safe de un solo uso, asociado a sesión, de vigencia propuesta 10 minutos; guardar hash, no texto plano. La longitud debe ajustarse a los límites del deep link de Telegram.
-2. La web abre `https://t.me/<bot_username>?start=<token>` y el cliente pulsa Start.
-3. Un único consumidor del bot obtiene `getUpdates` mediante polling, sin exponer n8n públicamente. Puede ser un workflow n8n de Schedule Trigger + HTTP Request o un worker mínimo dedicado; seleccionar, justificar y probar. No usar simultáneamente webhook y polling para el mismo bot. Si se usa polling, controlar exclusión mutua, offset de update_id persistido y reprocesamiento idempotente.
-4. Validar chat privado, token, vigencia y no consumo; asociar atómicamente `message.chat.id` a la sesión prevista. No permitir que el usuario suministre arbitrariamente el destinatario. Considerar que un deep link compartido puede ser usado por otra persona: en la web mostrar el vínculo pendiente y confirmar un código de verificación que el bot envíe al chat antes de activar definitivamente el vínculo, o mecanismo equivalente de posesión de ambos canales.
-5. La web consulta el estado y muestra «Telegram vinculado». Para el MVP, exigir vinculación verificada antes de confirmar si se promete entrega Telegram. Si el equipo decide permitir reservas sin vínculo, debe actualizar alcance y mostrar explícitamente que solo podrá descargarse el pase por web hasta vincular.
-
-El polling es una decisión propuesta para evitar los requerimientos de HTTPS público de Telegram Trigger/webhooks. Si el equipo despliega luego una URL HTTPS pública para el bot, podrá migrar a webhook autenticado, sin exponer innecesariamente el editor de n8n.
+El chat Telegram para la demo se configura en el servidor mediante `TELEGRAM_CHAT_ID` en `.env`; el token BotFather existente se reutiliza sin copiarlo al workflow ni mostrarlo. No se solicita teléfono, no se vinculan sesiones con `/start`, no se crean enlaces temporales y no se hace polling de updates. El chat ID nunca se recibe del navegador ni del modelo.
 
 ### 8.2 Entrega del pase
 
-Tras commit de reserva, el outbox queda `PENDIENTE`. Un workflow programado reclama trabajos de forma segura (lease o bloqueo transaccional), renderiza el PDF y usa Telegram Bot API `sendDocument` (nodo Telegram o HTTP Request multipart) con `chat_id` verificado y bytes del archivo. Añadir texto breve con código de pre-reserva, evento, fecha y advertencia sin pago. Guardar `message_id` y estado `ENVIADO` al recibir éxito real.
+Tras una solicitud explícita, nombre completo y confirmación, checkout valida una cotización persistida y vigente, crea un PDF sintético con código aleatorio y QR por entrada, y usa Telegram Bot API `sendDocument` con el chat fijo configurado. El PDF incluye nombre, evento, fecha, localidad, cantidad, código y valor cotizado; indica que es demostración, no es entrada válida y no hay cobro. Guardar `message_id` y estado `SENT` solo tras éxito real de Telegram.
 
-- Reintentar fallos transitorios con backoff limitado y respetar retry_after del proveedor. Clasificar errores permanentes (bot bloqueado, chat inválido) y permitir acción explícita del cliente. No registrar token ni URL con token en logs de evidencia.
-- La notificación nunca debe ejecutar la función de reserva nuevamente. No revertir reserva por fallo de Telegram. Mostrar estado en web y permitir descargar el PDF de inmediato.
+- No reintentar automáticamente estados `UNCERTAIN`; si Telegram pudo aceptar el documento, un reenvío puede duplicarlo. Un rechazo definitivo puede reintentarse solo mediante nueva confirmación y cotización vigente. No registrar token ni configuración sensible en logs.
+- El envío no crea compras, reservas ni decrementa aforo. Mostrar en Streamlit el estado derivado de la respuesta real de Telegram; no inferir éxito del texto del agente.
 - Telegram no ofrece garantía genérica de exactamente una entrega para esta llamada: si la respuesta se pierde tras envío, puede existir duplicado al reintentar. Documentar esta limitación, usar estados y claves internas para minimizar duplicados y no confundirla con la idempotencia estricta de la reserva.
-- Probar inicialmente con un chat de prueba autorizado del equipo, nunca destinatarios reales no consentidos. Si el token falta, probar integración con mock y marcar pendiente el envío real.
+- La prueba E2E autorizada utiliza únicamente un nombre ficticio y el chat de demostración configurado. Si la configuración falta, mocks solo verifican la lógica y no cuentan como entrega real.
 
 ## 9. Interfaz web Streamlit
 
