@@ -5,6 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && useradd --create-home --uid 10001 boletoai
 COPY app/ app/
+COPY .streamlit/ .streamlit/
 
 USER boletoai
 ENV PYTHONPATH=/srv/boletoai \

@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 from cryptography.hazmat.primitives import serialization
@@ -119,12 +120,37 @@ class CheckoutUiRetryTests(unittest.TestCase):
 
 class PurchaseScopeDisabledTests(unittest.TestCase):
     def test_purchase_actions_fail_closed_before_database_or_telegram(self):
-        with patch.object(api, "connect") as connect, patch.object(api, "poll") as poll:
+        with patch.object(api, "connect") as connect, patch.object(api, "telegram") as telegram:
             for action in ("preparar", "estado", "confirmar"):
                 with self.subTest(action=action), self.assertRaisesRegex(api.CheckoutError, "no están habilitadas"):
                     api.dispatch({"accion": action})
         connect.assert_not_called()
-        poll.assert_not_called()
+        telegram.assert_not_called()
+
+
+class CatalogDashboardTests(unittest.TestCase):
+    def test_dashboard_catalog_is_fixed_synthetic_read_only_query(self):
+        rows = [{"evento_id": "DEMO-001", "nombre_evento": "Evento sintético",
+                 "fecha_hora": datetime(2030, 1, 1, tzinfo=timezone.utc)}]
+        db = unittest.mock.Mock()
+        db.execute.return_value.fetchall.return_value = rows
+        with patch.object(api, "connect", return_value=nullcontext(db)):
+            result = api.dispatch({"accion": "consultar_catalogo_dashboard"})
+
+        self.assertEqual(result["eventos"][0]["evento_id"], "DEMO-001")
+        self.assertEqual(result["eventos"][0]["fecha_hora"], "2030-01-01T00:00:00+00:00")
+        query = db.execute.call_args.args[0]
+        self.assertIn("public.eventos_localidades", query)
+        self.assertIn("origen_datos='sintetico'", query)
+        self.assertIn("LIMIT 200", query)
+        self.assertEqual(db.execute.call_args.args[1:], ())
+        self.assertNotRegex(query, r"(?i)\b(insert|update|delete|drop)\b")
+
+    @patch.object(api, "connect")
+    def test_dashboard_catalog_rejects_client_supplied_filters(self, connect):
+        with self.assertRaisesRegex(api.CheckoutError, "no admite filtros"):
+            api.dispatch({"accion": "consultar_catalogo_dashboard", "ciudad": "Bogotá"})
+        connect.assert_not_called()
 
 
 class CheckoutPdfTextValidationTests(unittest.TestCase):

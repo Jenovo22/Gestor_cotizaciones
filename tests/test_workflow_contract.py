@@ -27,11 +27,15 @@ class WorkflowContractTests(unittest.TestCase):
             PROMPT_PATH.read_text(encoding="utf-8").strip(),
         )
 
-    def test_purchase_chat_says_scope_inactive_and_agent_has_no_purchase_tool(self):
+    def test_prompt_requires_name_and_confirmation_for_fixed_demo_chat(self):
         prompt = PROMPT_PATH.read_text(encoding="utf-8")
-        self.assertIn("esas funciones no están activas", prompt)
-        self.assertIn("cotizaciones son datos sintéticos", prompt)
-        self.assertIn("ya inicié", prompt)
+        self.assertIn("no están activos", prompt)
+        self.assertIn("catálogo es sintético", prompt)
+        self.assertIn("nombre completo", prompt)
+        self.assertIn("confirmación explícita", prompt)
+        self.assertIn("chat de demostración configurado", prompt)
+        self.assertNotIn("ya inicié", prompt)
+        self.assertNotIn("enlace de un solo uso", prompt)
         self.assertNotIn("canal oficial", prompt.lower())
         tool_names = {
             name for name, connections in self.workflow["connections"].items()
@@ -40,7 +44,7 @@ class WorkflowContractTests(unittest.TestCase):
         }
         self.assertFalse(tool_names & {"Registrar compra", "Confirmar pago", "Reservar boletas"})
         self.assertEqual(tool_names, {"consultar_catalogo_eventos", "calcular_cotizacion_exacta",
-                                      "preparar_entrega_cotizacion", "estado_entrega_cotizacion"})
+                                      "validar_envio_cotizacion_pdf"})
 
     def test_webhook_contract_and_auth_validation_exist(self):
         webhook = self.nodes["Webhook BoletoAI"]
@@ -67,16 +71,14 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_agent_has_model_memory_and_bounded_tools(self):
         self.assertIn("OpenRouter Chat Model", self.workflow["connections"])
-        self.assertIn("Google Gemini Chat Model - Fallback", self.workflow["connections"])
+        self.assertNotIn("Google Gemini Chat Model - Fallback", self.workflow["connections"])
         self.assertIn("Postgres Chat Memory", self.workflow["connections"])
-        self.assertTrue(self.nodes["BoletoAI Agent"]["parameters"]["needsFallback"])
-        for node_name in ("OpenRouter Chat Model", "Google Gemini Chat Model - Fallback"):
-            self.assertEqual(
-                self.workflow["connections"][node_name]["ai_languageModel"][0][0]["node"],
-                "BoletoAI Agent",
-            )
+        self.assertFalse(self.nodes["BoletoAI Agent"]["parameters"]["needsFallback"])
+        self.assertEqual(self.workflow["connections"]["OpenRouter Chat Model"]["ai_languageModel"][0][0]["node"],
+                         "BoletoAI Agent")
+        self.assertEqual(self.workflow["connections"]["OpenRouter Chat Model"]["ai_languageModel"][0][0]["index"], 0)
         self.assertEqual(self.nodes["OpenRouter Chat Model"]["parameters"]["model"], "nvidia/nemotron-3.5-super-vl:free")
-        self.assertEqual(self.nodes["Google Gemini Chat Model - Fallback"]["parameters"]["modelName"], "models/gemini-2.5-flash")
+        self.assertEqual(self.nodes["Google Gemini Chat Model - Fallback"]["parameters"]["modelName"], "models/gemini-3-flash-preview")
         self.assertEqual(self.nodes["Google Gemini Chat Model - Fallback"]["type"], "@n8n/n8n-nodes-langchain.lmChatGoogleGemini")
         self.assertEqual(self.nodes["Postgres Chat Memory"]["parameters"]["contextWindowLength"], 10)
 
@@ -91,6 +93,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("$('Validar contrato').first().json.session_id", quote["options"]["queryReplacement"])
         self.assertNotRegex(catalog["query"], r"(?i)\b(insert|update|delete|drop)\b")
         self.assertNotRegex(quote["query"], r"(?i)\b(insert|update|delete|drop)\b")
+        validation = self.nodes["validar_envio_cotizacion_pdf"]["parameters"]
+        self.assertIn("public.validar_envio_cotizacion_pdf", validation["query"])
+        self.assertIn("$fromAI('nombre_completo'", validation["options"]["queryReplacement"])
+        self.assertNotRegex(validation["query"], r"(?i)\b(insert|update|delete|drop)\b")
         self.assertEqual(self.workflow["connections"]["calcular_cotizacion_exacta"]["ai_tool"][0][0]["node"], "BoletoAI Agent")
 
     def test_offline_agent_quote_orchestration_and_credential_merge(self):
@@ -114,30 +120,44 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotRegex(serialized, r"sk-or-v1-[A-Za-z0-9]{12,}")
         self.assertNotIn("registrar_prereserva_confirmada", serialized)
 
-    def test_demo_checkout_only_forwards_ciphertext_and_requires_simulation_acknowledgment(self):
+    def test_demo_checkout_only_allows_confirmed_quote_pdf_action(self):
         checkout = json.loads(CHECKOUT_PATH.read_text(encoding="utf-8"))
         nodes = {node["name"]: node for node in checkout["nodes"]}
         self.assertFalse(checkout["active"])
-        code = nodes["Validar contrato de compra"]["parameters"]["jsCode"]
-        self.assertIn("preparar_entrega_cotizacion", code)
-        self.assertIn("estado_entrega_cotizacion", code)
+        code = nodes["Validar contrato de envío PDF"]["parameters"]["jsCode"]
+        self.assertIn("enviar_cotizacion_telegram", code)
+        self.assertIn("consultar_catalogo_dashboard", code)
+        self.assertIn("confirmacion_explicita !== true", code)
         self.assertNotIn("'preparar'", code)
         self.assertNotIn("'confirmar'", code)
         self.assertEqual(checkout["connections"]["Webhook compra demo"]["main"][0][0]["node"],
-                         "Validar contrato de compra")
+                         "Validar contrato de envío PDF")
         self.assertNotRegex(json.dumps(checkout), r"(?i)private[-_]key|cedula_hmac|BOLETOAI_CEDULA_HMAC_KEY")
 
-    def test_quote_delivery_actions_are_closed_and_not_agent_tools(self):
+    def test_quote_pdf_action_is_closed_and_destination_is_not_model_input(self):
         checkout = json.loads(CHECKOUT_PATH.read_text(encoding="utf-8"))
         nodes = {node["name"]: node for node in checkout["nodes"]}
-        validator = nodes["Validar contrato de compra"]["parameters"]["jsCode"]
-        self.assertIn("preparar_entrega_cotizacion", validator)
-        self.assertIn("estado_entrega_cotizacion", validator)
+        validator = nodes["Validar contrato de envío PDF"]["parameters"]["jsCode"]
+        self.assertIn("enviar_cotizacion_telegram", validator)
+        self.assertIn("confirmacion_explicita !== true", validator)
         self.assertIn("Object.keys(body).some", validator)
         self.assertIn("Object.keys(body).some", validator)
         self.assertNotIn("sendMessage", json.dumps(self.workflow["connections"]))
-        self.assertIn("preparar_entrega_cotizacion", json.dumps(self.workflow["connections"]))
-        self.assertIn("estado_entrega_cotizacion", json.dumps(self.workflow["connections"]))
+        self.assertIn("validar_envio_cotizacion_pdf", json.dumps(self.workflow["connections"]))
+        self.assertNotIn("preparar_entrega_cotizacion", json.dumps(self.workflow["connections"]))
+        self.assertNotIn("estado_entrega_cotizacion", json.dumps(self.workflow["connections"]))
+        node = self.nodes["validar_envio_cotizacion_pdf"]
+        self.assertEqual(node["type"], "n8n-nodes-base.postgresTool")
+        sender = self.nodes["Enviar PDF por Telegram"]
+        self.assertEqual(sender["type"], "n8n-nodes-base.httpRequest")
+        tools = {
+            name for name, output in self.workflow["connections"].items()
+            if any(edge["node"] == "BoletoAI Agent"
+                   for branch in output.get("ai_tool", []) for edge in branch)
+        }
+        self.assertNotIn("Enviar PDF por Telegram", tools)
+        self.assertEqual(self.workflow["connections"]["¿Enviar PDF de cotización?"]["main"][0][0]["node"],
+                         "Enviar PDF por Telegram")
         self.assertNotRegex(json.dumps(checkout), r"(?i)(telegram[_-]?bot[_-]?token|123:[A-Za-z0-9_-]+)")
 
     def test_checkout_update_merge_preserves_only_required_credential_bindings_offline(self):
@@ -167,7 +187,7 @@ class WorkflowContractTests(unittest.TestCase):
         nodes = {node["name"]: node for node in merged["nodes"]}
         self.assertEqual(nodes["Webhook compra demo"]["credentials"]["httpHeaderAuth"]["id"], "synthetic-credential-id")
         self.assertEqual(nodes["Servicio de compra"]["credentials"]["httpHeaderAuth"]["id"], "synthetic-credential-id")
-        self.assertNotIn("credentials", nodes["Validar contrato de compra"])
+        self.assertNotIn("credentials", nodes["Validar contrato de envío PDF"])
         self.assertNotIn("must-not-copy", result.stdout)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -202,7 +222,7 @@ class WorkflowContractTests(unittest.TestCase):
                          "synthetic-credential-id")
         self.assertEqual(installed_nodes["Servicio de compra"]["credentials"]["httpHeaderAuth"]["id"],
                          "synthetic-credential-id")
-        self.assertNotIn("credentials", installed_nodes["Validar contrato de compra"])
+        self.assertNotIn("credentials", installed_nodes["Validar contrato de envío PDF"])
 
         conflicting = dict(existing, id="different-workflow-id")
         with tempfile.TemporaryDirectory() as directory:
@@ -330,9 +350,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(paths["Validar contrato"], [["BoletoAI Agent"]])
         self.assertEqual([name for name, branches in paths.items() if any("BoletoAI Agent" in b for b in branches)],
                          ["Validar contrato"])
+        self.assertEqual(connections["BoletoAI Agent"]["main"][0][0]["node"], "Preparar envío PDF")
+        self.assertEqual(connections["Preparar envío PDF"]["main"][0][0]["node"], "Formatear respuesta API")
         self.assertEqual(connections["Formatear respuesta API"]["main"][0][0]["node"],
-                         "Adjuntar resultado de entrega")
-        self.assertIn("Responder webhook", json.dumps(connections["Adjuntar resultado de entrega"]))
+                         "¿Enviar PDF de cotización?")
+        self.assertIn("Enviar PDF por Telegram", json.dumps(connections["¿Enviar PDF de cotización?"]))
+        self.assertIn("Responder webhook", json.dumps(connections["¿Enviar PDF de cotización?"]))
+        self.assertEqual(connections["Enviar PDF por Telegram"]["main"][0][0]["node"],
+                         "Adjuntar resultado de envío PDF")
+        self.assertIn("Responder webhook", json.dumps(connections["Adjuntar resultado de envío PDF"]))
         self.assertIn("Responder webhook", json.dumps(connections["Preparar respuesta de error"]))
 
 

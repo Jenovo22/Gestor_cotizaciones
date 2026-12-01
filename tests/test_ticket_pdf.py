@@ -48,6 +48,39 @@ class TicketPdfTests(unittest.TestCase):
                                              national_id="123456789", event_name="Event", event_date="date",
                                              venue="Venue", locality="Locality")
 
+    def test_quote_pdf_contains_customer_quote_and_one_unique_qr_per_entry(self):
+        codes = ["DEMO-A1B2C3D4", "DEMO-E5F6A7B8"]
+        with patch.object(ticket_pdf, "_qr_png", wraps=ticket_pdf._qr_png) as qr:
+            document = ticket_pdf.render_quote_pdf(
+                ticket_codes=codes, customer_name="Cliente Ficticio Demo",
+                event_name="Concierto de Prueba DEMO",
+                event_date=datetime(2030, 5, 6, 23, 0, tzinfo=timezone.utc),
+                locality="Platea", quantity=2, quoted_total=250272,
+            )
+
+        self.assertTrue(document.startswith(b"%PDF-"))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", document)), 2)
+        self.assertEqual([call.args[0] for call in qr.call_args_list], codes)
+        text = document.decode("latin-1")
+        for value in ("Cliente Ficticio Demo", "Concierto de Prueba DEMO", "Platea",
+                      "Cantidad de entradas", "250.272 COP", *codes,
+                      "SIN COBRO", "NO ES UNA ENTRADA VÁLIDA"):
+            self.assertIn(value, text)
+
+    def test_quote_pdf_rejects_duplicate_codes_and_quantity_mismatch(self):
+        with self.assertRaisesRegex(ValueError, "unique"):
+            ticket_pdf.render_quote_pdf(
+                ticket_codes=["DEMO-DUPLICATE", "DEMO-DUPLICATE"], customer_name="Cliente Ficticio",
+                event_name="Evento DEMO", event_date="2030-01-01", locality="Platea",
+                quantity=2, quoted_total=100000,
+            )
+        with self.assertRaisesRegex(ValueError, "match quote quantity"):
+            ticket_pdf.render_quote_pdf(
+                ticket_codes=["DEMO-ONE"], customer_name="Cliente Ficticio",
+                event_name="Evento DEMO", event_date="2030-01-01", locality="Platea",
+                quantity=2, quoted_total=100000,
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

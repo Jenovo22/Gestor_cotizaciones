@@ -92,6 +92,7 @@ services:
       N8N_CHAT_WEBHOOK_URL: http://n8n:5678/webhook/boletoai-agente
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?Set TELEGRAM_CHAT_ID in .env}
       BOLETOAI_PERSONAL_PRIVATE_KEY: /run/secrets/personal-data-private.pem
     volumes:
       - ./.local/secrets/personal-data-private.pem:/run/secrets/personal-data-private.pem:ro

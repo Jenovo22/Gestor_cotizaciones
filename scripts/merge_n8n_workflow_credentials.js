@@ -13,6 +13,12 @@ const existing = Array.isArray(existingDocument)
   : existingDocument;
 if (!existing?.nodes || !template?.nodes) throw new Error('Workflow export/template is missing its nodes array');
 const existingNodes = new Map(existing.nodes.map((node) => [node.name, node]));
+const credentialSourceNames = new Map([
+  ['Google Gemini Chat Model', ['Google Gemini Chat Model - Fallback']],
+  ['Google Gemini Chat Model - Fallback', ['Google Gemini Chat Model']],
+  ['OpenRouter Chat Model', ['OpenRouter Chat Model - Fallback']],
+  ['OpenRouter Chat Model - Fallback', ['OpenRouter Chat Model']],
+]);
 const checkout = Array.isArray(checkoutDocument)
   ? checkoutDocument.filter((workflow) => workflow.id === 'BoletoAIDemoCheckout')
   : [checkoutDocument];
@@ -44,7 +50,8 @@ for (const node of template.nodes) {
     delete node.credentials;
     continue;
   }
-  const oldNode = existingNodes.get(node.name);
+  const oldNode = existingNodes.get(node.name) ||
+    (credentialSourceNames.get(node.name) || []).map((name) => existingNodes.get(name)).find(Boolean);
   if (oldNode?.type === node.type && oldNode.credentials) {
     const preserved = { ...oldNode.credentials };
     delete preserved.httpHeaderAuth;
@@ -55,12 +62,19 @@ for (const node of template.nodes) {
   }
 }
 
-for (const nodeName of ['preparar_entrega_cotizacion', 'estado_entrega_cotizacion']) {
-  const tool = template.nodes.find((node) => node.name === nodeName);
-  if (!tool || tool.type !== '@n8n/n8n-nodes-langchain.toolHttpRequest') {
-    throw new Error(`Missing constrained quote tool: ${nodeName}`);
-  }
-  tool.credentials = { httpHeaderAuth: headerCredential };
+const validationTool = template.nodes.find((node) => node.name === 'validar_envio_cotizacion_pdf');
+const quotePostgresCredential = existingNodes.get('calcular_cotizacion_exacta')?.credentials?.postgres;
+if (!validationTool || validationTool.type !== 'n8n-nodes-base.postgresTool' ||
+    !quotePostgresCredential || quotePostgresCredential.name !== 'BoletoAI PostgreSQL Tools' ||
+    typeof quotePostgresCredential.id !== 'string' || !quotePostgresCredential.id) {
+  throw new Error('Missing constrained validation tool or existing PostgreSQL Tools credential');
 }
+validationTool.credentials = { postgres: quotePostgresCredential };
+
+const sender = template.nodes.find((node) => node.name === 'Enviar PDF por Telegram');
+if (!sender || sender.type !== 'n8n-nodes-base.httpRequest') {
+  throw new Error('Missing deterministic Telegram PDF sender node');
+}
+sender.credentials = { httpHeaderAuth: headerCredential };
 
 fs.writeFileSync(outputPath, JSON.stringify(template), { mode: 0o600 });

@@ -2,4 +2,6 @@
 !requirements.txt
 !app/
 !app/**
+!.streamlit/
+!.streamlit/**
 app/**/__pycache__/

@@ -39,9 +39,16 @@ def telegram(token, method, *, data=None, files=None):
 def deliver(token, chat, pdf_bytes):
     if len(pdf_bytes) > MAX_DOCUMENT_BYTES:
         raise TelegramRejected
-    telegram(token, "sendDocument", data={"chat_id": chat},
-             files={"document": ("boletas-demo.pdf", pdf_bytes, "application/pdf")})
+    return telegram(token, "sendDocument", data={"chat_id": chat},
+                    files={"document": ("boletas-demo.pdf", pdf_bytes, "application/pdf")})
 
 
-def deliver_quote(token, chat, text):
-    return telegram(token, "sendMessage", data={"chat_id": chat, "text": text})
+def deliver_quote_pdf(token, chat, pdf_bytes, caption):
+    if len(pdf_bytes) > MAX_DOCUMENT_BYTES:
+        raise TelegramRejected
+    return telegram(
+        token,
+        "sendDocument",
+        data={"chat_id": chat, "caption": caption},
+        files={"document": ("boletoai-cotizacion-demo.pdf", pdf_bytes, "application/pdf")},
+    )

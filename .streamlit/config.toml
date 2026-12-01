@@ -1,0 +1,20 @@
+[theme]
+base = "light"
+
+[theme.light]
+primaryColor = "#287D78"
+backgroundColor = "#F7F6F2"
+secondaryBackgroundColor = "#EFEEE9"
+textColor = "#202A2A"
+linkColor = "#246E69"
+borderColor = "#DADDD7"
+showWidgetBorder = true
+
+[theme.dark]
+primaryColor = "#69B8AF"
+backgroundColor = "#181D1D"
+secondaryBackgroundColor = "#222929"
+textColor = "#E7ECE9"
+linkColor = "#86C9C1"
+borderColor = "#394342"
+showWidgetBorder = true

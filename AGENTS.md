@@ -3,8 +3,8 @@
 ## Arranque local
 
 1. Confirmá que `.env` exista; nunca lo leas, muestres, copies a workflows o agregues a Git.
-2. Iniciá servicios con `docker compose up -d`; verificá `docker compose ps`.
-3. Aplicá migraciones y catálogo inicial con `./scripts/db_migrate.sh` y `./scripts/db_seed.sh`.
+2. Iniciá el stack con `./scripts/start_local.sh`; verificá que reporte servicios saludables.
+3. El script aplica migraciones pendientes. Ejecutá `./scripts/db_seed.sh` solo durante el bootstrap inicial y antes de crear cotizaciones/reservas; no lo ejecutes al reiniciar.
 4. Activá Python con `source .venv/bin/activate`.
 5. Consultá `SPEC.md`, `PLAN.md`, `TASKS.md` y `CONTEXTO_MAESTRO_BOLETOAI.md` antes de cambiar contratos.
 

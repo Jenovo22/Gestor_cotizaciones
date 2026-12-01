@@ -1,26 +1,27 @@
 # Dashboard BoletoAI
 
-Desde la raíz del proyecto, genera una sola vez las claves locales ignoradas y luego inicia el dashboard y el servicio de checkout:
+Para iniciar todo BoletoAI después de apagar el equipo, ejecuta este único comando desde la raíz del proyecto:
 
 ```bash
-.venv/bin/python scripts/generate_personal_data_keys.py
-BOLETOAI_CHECKOUT_UID="$(id -u)" docker compose up -d --build app checkout
+./scripts/start_local.sh
 ```
 
-El generador crea `.local/secrets/`; no subas esos archivos ni los imprimas. Si ya existen, no hace falta generarlos de nuevo. Aplica las migraciones con `./scripts/db_migrate.sh` cuando la base aún no esté actualizada.
+El script arranca Compose, espera PostgreSQL, aplica solo las migraciones pendientes, reconstruye los servicios de aplicación y verifica Streamlit, n8n y la configuración del chat Telegram de demostración. Calcula internamente el UID requerido para checkout y abre ambas páginas si hay escritorio gráfico; en modo headless imprime sus direcciones. No vuelve a cargar el seed ni elimina los volúmenes.
 
-Abre [localhost:8501](http://localhost:8501). Para consultas reales, termina la configuración del [workflow de n8n](../n8n/README.md) y publícalo. Compose configura la URL interna y pasa el secreto del webhook al servidor Streamlit.
+Solo si es la primera instalación y faltan las claves locales, genéralas una vez con `.venv/bin/python scripts/generate_personal_data_keys.py`. No leas, imprimas ni subas `.env` o `.local/secrets/`.
 
-El dashboard muestra las respuestas, los resultados del catálogo y el desglose de cotización que devuelve n8n. Una conversación nueva genera otro identificador y borra el historial visible de la sesión anterior. El dashboard no ofrece formularios de compra ni botones de envío: el agente de n8n orquesta cotización y entrega solicitada.
+Abre [localhost:8501](http://localhost:8501). n8n queda accesible localmente en [localhost:5678](http://localhost:5678). Compose configura la URL interna y pasa el secreto del webhook al servidor Streamlit.
+
+La vista **Chat** muestra las respuestas, evidencia y cotizaciones devueltas por n8n. La vista **Base de datos** presenta métricas, filtros por ciudad/categoría y una tabla de eventos/localidades sintéticos; consulta los datos mediante el webhook autenticado de n8n y nunca abre una conexión PostgreSQL desde Streamlit. Una conversación nueva genera otro identificador y borra el historial visible. No se ofrecen formularios de compra.
 
 ## Enviar una cotización solicitada
 
-1. Configura Telegram solo para el despliegue autorizado; las pruebas usan mocks y no contactan el bot.
-2. En el chat, pide explícitamente que se comparta una cotización persistida vigente. El agente prepara y devuelve un enlace de un solo uso.
-3. Abre el enlace y pulsa **Start** en el chat privado con el bot.
-4. Vuelve a BoletoAI y escribe “ya inicié”. El agente consulta el estado; checkout valida el Start y envía el resumen desde los valores persistidos.
+1. El destino de demostración se configura en `.env` mediante `TELEGRAM_CHAT_ID`; el token existente permanece secreto en la configuración del proyecto.
+2. Pide en el chat que envíen una cotización vigente por Telegram. El agente solicita el nombre completo y una confirmación explícita.
+3. Al confirmar, checkout genera un PDF sintético con un código y QR únicos por entrada, y lo envía al chat fijo mediante `sendDocument`.
+4. Streamlit muestra el éxito solo cuando Telegram devuelve un `message_id`; también informa fallos definitivos o resultados inciertos.
 
-No se solicita teléfono. El agente no controla destinatario, importe ni texto de Telegram; no afirma el envío sin estado confirmado. Compras, reservas, pagos y entrega QR/PDF están inactivos. Su código y datos históricos se conservan, pero la API rechaza las acciones de preparación/confirmación.
+No se solicita teléfono ni se usa un enlace temporal. El agente no controla el destino, el importe, los códigos QR ni el texto personalizado de Telegram. El PDF no es una entrada válida ni una reserva. No se realizan compras, reservas ni cobros.
 
 ## Verificación local
 

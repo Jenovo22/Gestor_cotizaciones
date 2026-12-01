@@ -19,8 +19,10 @@ from starlette.routing import Route
 
 from app.chat_attestation import signing_key, verify_turn
 from app.personal_data import decrypt_personal_data
-from app.ticket_pdf import render_ticket_pdf, supports_pdf_text
-from app.telegram_checkout import TelegramRejected, TelegramUncertain, deliver, deliver_quote, phone_digits, telegram
+from app.ticket_pdf import render_quote_pdf, render_ticket_pdf, supports_pdf_text
+from app.telegram_checkout import (
+    TelegramRejected, TelegramUncertain, deliver, deliver_quote_pdf, phone_digits, telegram,
+)
 
 
 class CheckoutError(Exception):
@@ -78,6 +80,16 @@ def bot_config():
     return token, username
 
 
+def telegram_chat_config():
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    raw_chat_id = os.getenv("TELEGRAM_CHAT_ID", "")
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise CheckoutError("El bot de Telegram aún no está configurado.")
+    if not re.fullmatch(r"-?[1-9][0-9]{0,19}", raw_chat_id):
+        raise CheckoutError("El chat fijo de demostración no está configurado.")
+    return token, int(raw_chat_id)
+
+
 def prepare(body):
     _, username = bot_config()
     _, digits, _ = personal_fields(body)
@@ -98,7 +110,7 @@ def prepare(body):
             "total": quote["total_pagar"], "cantidad": quantity}
 
 
-def process_update(db, token, update, *, quote_only=False):
+def process_update(db, token, update):
     message = update.get("message") or {}
     sender, chat = message.get("from", {}), message.get("chat", {})
     chat_id = chat.get("id")
@@ -107,16 +119,6 @@ def process_update(db, token, update, *, quote_only=False):
     text = message.get("text", "")
     start = re.fullmatch(r"/start ([A-Za-z0-9_-]{32})", text)
     if start:
-        quote_delivery = db.execute("""SELECT i.intent_id, i.cotizacion_id, i.session_id
-            FROM public.quote_delivery_intents i JOIN public.cotizaciones q USING (cotizacion_id, session_id)
-            WHERE i.token_hash = %s AND i.status = 'PENDING' AND i.expires_at > now()
-              AND q.vence_en > now() AND q.consumida_en IS NULL FOR UPDATE OF i, q""",
-            (bytes.fromhex(digest(start[1])),)).fetchone()
-        if quote_delivery:
-            claim_quote_delivery(db, token, quote_delivery, chat_id)
-            return
-        if quote_only:
-            return
         order = db.execute("""SELECT id FROM compras_demo WHERE enlace_hash = %s AND expira_en > now()
                               AND chat_verificado IS NULL AND (chat_pendiente IS NULL OR chat_pendiente = %s) FOR UPDATE""",
                            (digest(start[1]), chat_id)).fetchone()
@@ -128,8 +130,6 @@ def process_update(db, token, update, *, quote_only=False):
                      "reply_markup": json.dumps({"keyboard": [[{"text": "Compartir mi número", "request_contact": True}]],
                                                    "resize_keyboard": True, "one_time_keyboard": True})})
         return
-    if quote_only:
-        return
     contact = message.get("contact") or {}
     digits = phone_digits(contact.get("phone_number"))
     if digits and contact.get("user_id") == chat_id and not message.get("forward_origin"):
@@ -138,125 +138,112 @@ def process_update(db, token, update, *, quote_only=False):
                         AND chat_verificado IS NULL""", (chat_id, chat_id, phone_hash(digits)))
 
 
-def quote_message(db, quote_id, session_id):
-    row = db.execute("""SELECT q.cantidad, q.codigo_cupon, q.subtotal, q.tarifa_servicio,
-            q.iva_servicio, q.descuento, q.total_pagar, q.vence_en, q.moneda,
-            e.nombre_evento, e.fecha_hora, e.ciudad, e.recinto, q.localidad
-        FROM public.cotizaciones q JOIN public.eventos e USING (evento_id)
-        WHERE q.cotizacion_id=%s AND q.session_id=%s AND q.vence_en > now()
-          AND q.consumida_en IS NULL""", (quote_id, session_id)).fetchone()
-    if not row:
-        return None
-    date = row["fecha_hora"].astimezone(ZoneInfo("America/Bogota")).strftime("%d/%m/%Y %H:%M")
-    expiry = row["vence_en"].astimezone(ZoneInfo("America/Bogota")).strftime("%d/%m/%Y %H:%M")
-    cop = lambda value: f"{value:,}".replace(",", ".")
-    coupon = row["codigo_cupon"] or "Ninguno"
-    return (f"Cotización BoletoAI (DEMO)\nEvento: {row['nombre_evento']}\nFecha: {date} (Colombia)\n"
-            f"Ciudad: {row['ciudad']} · Recinto: {row['recinto']}\nLocalidad: {row['localidad']}\n"
-            f"Cantidad: {row['cantidad']}\nCupón: {coupon}\nSubtotal: {cop(row['subtotal'])} COP\n"
-            f"Servicio: {cop(row['tarifa_servicio'])} COP\nIVA del servicio: {cop(row['iva_servicio'])} COP\n"
-            f"Descuento: {cop(row['descuento'])} COP\nTotal: {cop(row['total_pagar'])} {row['moneda']}\n"
-            f"Válida hasta: {expiry} (Colombia)\nNo reserva asientos ni garantiza disponibilidad. "
-            "Catálogo y cotización sintéticos de demostración; no son una oferta real.")
+def _update_quote_pdf_delivery(delivery_id, status, message_id=None):
+    with connect() as db:
+        db.execute("""UPDATE public.quote_pdf_deliveries SET status=%s,
+            telegram_message_id=%s,
+            sent_at=CASE WHEN %s='SENT' THEN now() ELSE NULL END
+            WHERE delivery_id=%s AND status='SENDING'""",
+            (status, message_id, status, delivery_id))
 
 
-def claim_quote_delivery(db, token, intent, chat_id):
-    claimed = db.execute("""UPDATE public.quote_delivery_intents
-        SET status='SENDING', chat_id=%s, consumed_at=now()
-        WHERE intent_id=%s AND status='PENDING' AND expires_at > now()
-        RETURNING cotizacion_id, session_id""", (chat_id, intent["intent_id"])).fetchone()
-    if not claimed:
-        return
-    text = quote_message(db, claimed["cotizacion_id"], claimed["session_id"])
-    if not text:
-        db.execute("UPDATE public.quote_delivery_intents SET status='EXPIRED' WHERE intent_id=%s",
-                   (intent["intent_id"],))
-        return
-    # Commit the one-use claim before network I/O; never resend after an ambiguous result.
-    db.commit()
+def _demo_ticket_codes(db, delivery_id, quantity):
+    codes = []
+    for ticket_number in range(1, quantity + 1):
+        while True:
+            code = f"DEMO-{secrets.token_hex(16).upper()}"
+            saved = db.execute("""INSERT INTO public.quote_pdf_ticket_codes
+                (ticket_code, delivery_id, ticket_number) VALUES (%s,%s,%s)
+                ON CONFLICT (ticket_code) DO NOTHING RETURNING ticket_code""",
+                (code, delivery_id, ticket_number)).fetchone()
+            if saved:
+                codes.append(code)
+                break
+    return codes
+
+
+def _validated_customer_name(value):
+    if not isinstance(value, str):
+        raise CheckoutError("Indica tu nombre y apellido para el PDF de demostración.")
+    name = " ".join(value.split())
+    parts = name.split(" ")
+    if (not 3 <= len(name) <= 120 or len(parts) < 2
+            or any(not any(char.isalpha() for char in part) for part in parts)
+            or not supports_pdf_text(name)):
+        raise CheckoutError("El nombre completo no es válido para el PDF.")
+    return name
+
+
+def send_quote_pdf(body):
+    if body.get("confirmacion_explicita") is not True:
+        raise CheckoutError("Falta la confirmación explícita del envío.")
+    customer_name = _validated_customer_name(body.get("nombre_completo"))
     try:
-        result = deliver_quote(token, chat_id, text)
-        status = "SENT"
-        message_id = result.get("message_id") if isinstance(result, dict) else None
-    except TelegramRejected:
-        status, message_id = "FAILED", None
-    except TelegramUncertain:
-        status, message_id = "UNCERTAIN", None
-    except Exception:
-        status, message_id = "UNCERTAIN", None
-    with connect() as result_db:
-        result_db.execute("""UPDATE public.quote_delivery_intents SET status=%s,
-            sent_at=CASE WHEN %s='SENT' THEN now() ELSE sent_at END,
-            telegram_message_id=%s WHERE intent_id=%s AND status='SENDING'""",
-            (status, status, message_id, intent["intent_id"]))
-
-
-def prepare_quote_delivery(body):
-    _, username = bot_config()
-    try:
-        session_id, quote_id = UUID(str(body.get("session_id"))), UUID(str(body.get("cotizacion_id")))
+        session_id = UUID(str(body.get("session_id")))
+        quote_id = UUID(str(body.get("cotizacion_id")))
     except ValueError:
         raise CheckoutError("Cotización no disponible.") from None
-    raw_token = secrets.token_urlsafe(24)
+
+    token, chat_id = telegram_chat_config()
     with connect() as db:
-        quote = db.execute("""SELECT vence_en FROM public.cotizaciones
-            WHERE cotizacion_id=%s AND session_id=%s AND vence_en > now()
-              AND consumida_en IS NULL FOR UPDATE""", (quote_id, session_id)).fetchone()
+        quote = db.execute("""SELECT q.cotizacion_id, q.session_id, q.cantidad,
+                q.total_pagar, q.vence_en, q.consumida_en, q.localidad,
+                e.nombre_evento, e.fecha_hora
+            FROM public.cotizaciones q JOIN public.eventos e USING (evento_id)
+            WHERE q.cotizacion_id=%s AND q.session_id=%s AND q.vence_en > now()
+              AND q.consumida_en IS NULL FOR UPDATE OF q""",
+            (quote_id, session_id)).fetchone()
         if not quote:
             raise CheckoutError("Cotización no disponible o vencida.")
-        prior = db.execute("""SELECT status, expires_at <= now() AS expired FROM public.quote_delivery_intents
-            WHERE cotizacion_id=%s AND session_id=%s ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+
+        previous = db.execute("""SELECT delivery_id, status, telegram_message_id
+            FROM public.quote_pdf_deliveries
+            WHERE cotizacion_id=%s AND session_id=%s
+            ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
             (quote_id, session_id)).fetchone()
-        if prior and prior["status"] not in ("FAILED", "EXPIRED") and not (
-            prior["status"] == "PENDING" and prior["expired"]
-        ):
-            raise CheckoutError("La entrega anterior sigue pendiente o no es reintentable.")
-        row = db.execute("""INSERT INTO public.quote_delivery_intents
-            (cotizacion_id, session_id, token_hash, expires_at)
-            VALUES (%s,%s,%s,LEAST(now()+interval '5 minutes',%s)) RETURNING intent_id, expires_at""",
-            (quote_id, session_id, bytes.fromhex(digest(raw_token)), quote["vence_en"])).fetchone()
-    return {"intent_id": str(row["intent_id"]), "enlace": f"https://t.me/{username}?start={raw_token}",
-            "vence_en": row["expires_at"].isoformat(), "estado": "PENDING"}
+        if previous and previous["status"] in ("SENDING", "SENT", "UNCERTAIN"):
+            return {"estado": previous["status"],
+                    "telegram_message_id": previous["telegram_message_id"]}
 
+        delivery = db.execute("""INSERT INTO public.quote_pdf_deliveries
+            (cotizacion_id, session_id, status) VALUES (%s,%s,'SENDING')
+            RETURNING delivery_id""", (quote_id, session_id)).fetchone()
+        ticket_codes = _demo_ticket_codes(db, delivery["delivery_id"], quote["cantidad"])
 
-def quote_delivery_status(body):
     try:
-        session_id, quote_id = UUID(str(body.get("session_id"))), UUID(str(body.get("cotizacion_id")))
-    except ValueError:
-        raise CheckoutError("Cotización no disponible.") from None
-    with connect() as db:
-        row = db.execute("""SELECT status, expires_at <= now() AS expired FROM public.quote_delivery_intents
-            WHERE session_id=%s AND cotizacion_id=%s ORDER BY created_at DESC LIMIT 1""",
-            (session_id, quote_id)).fetchone()
-    if not row:
-        raise CheckoutError("No hay una entrega iniciada para esta cotización.")
-    if row["status"] != "PENDING" or row["expired"]:
-        state = "EXPIRED" if row["status"] == "PENDING" and row["expired"] else row["status"]
-        return {"estado": state}
-    poll(bot_config()[0], quote_only=True)
-    with connect() as db:
-        row = db.execute("""SELECT status, expires_at <= now() AS expired FROM public.quote_delivery_intents
-            WHERE session_id=%s AND cotizacion_id=%s ORDER BY created_at DESC LIMIT 1""",
-            (session_id, quote_id)).fetchone()
-    if not row:
-        raise CheckoutError("No hay una entrega iniciada para esta cotización.")
-    state = "EXPIRED" if row["status"] == "PENDING" and row["expired"] else row["status"]
-    return {"estado": state}
+        pdf_bytes = render_quote_pdf(
+            ticket_codes=ticket_codes,
+            customer_name=customer_name,
+            event_name=quote["nombre_evento"],
+            event_date=quote["fecha_hora"],
+            locality=quote["localidad"],
+            quantity=quote["cantidad"],
+            quoted_total=quote["total_pagar"],
+        )
+    except Exception:
+        _update_quote_pdf_delivery(delivery["delivery_id"], "FAILED")
+        return {"estado": "FAILED", "mensaje": "No se pudo generar el PDF de demostración."}
 
+    date = quote["fecha_hora"].astimezone(ZoneInfo("America/Bogota")).strftime("%d/%m/%Y %H:%M")
+    total = f"{quote['total_pagar']:,}".replace(",", ".")
+    caption = (f"Cotización BoletoAI (DEMO) para {customer_name}. "
+               f"{quote['nombre_evento']} · {date} · {quote['localidad']} · "
+               f"{quote['cantidad']} entradas · {total} COP. Sin cobro; no es una reserva ni entrada válida.")
+    try:
+        result = deliver_quote_pdf(token, chat_id, pdf_bytes, caption)
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        if type(message_id) is not int or message_id < 1:
+            raise TelegramUncertain
+    except TelegramRejected:
+        _update_quote_pdf_delivery(delivery["delivery_id"], "FAILED")
+        return {"estado": "FAILED", "mensaje": "Telegram rechazó el documento."}
+    except TelegramUncertain:
+        _update_quote_pdf_delivery(delivery["delivery_id"], "UNCERTAIN")
+        return {"estado": "UNCERTAIN", "mensaje": "Telegram no confirmó el resultado; no se reenviará automáticamente."}
 
-def poll(token, *, quote_only=False):
-    bot_id = int(token.split(":", 1)[0])
-    with connect() as db:
-        if not db.execute("SELECT pg_try_advisory_xact_lock(%s) AS locked", (bot_id,)).fetchone()["locked"]:
-            return
-        db.execute("INSERT INTO telegram_cursor_demo (bot_id) VALUES (%s) ON CONFLICT DO NOTHING", (bot_id,))
-        offset = db.execute("SELECT siguiente FROM telegram_cursor_demo WHERE bot_id=%s", (bot_id,)).fetchone()["siguiente"]
-        updates = telegram(token, "getUpdates", data={"offset": offset, "limit": 20, "timeout": 0,
-                                                       "allowed_updates": '["message"]'})
-        for update in updates:
-            process_update(db, token, update, quote_only=quote_only)
-            offset = max(offset, update["update_id"] + 1)
-        db.execute("UPDATE telegram_cursor_demo SET siguiente=%s WHERE bot_id=%s", (offset, bot_id))
+    _update_quote_pdf_delivery(delivery["delivery_id"], "SENT", message_id)
+    return {"estado": "SENT", "telegram_message_id": message_id,
+            "mensaje": "Telegram confirmó la recepción del PDF."}
 
 
 def authorized(db, body):
@@ -375,20 +362,38 @@ def confirm(body):
     return {"reserva": code, "cantidad": len(codes), "entrega": state}
 
 
+def dashboard_catalog():
+    with connect() as db:
+        rows = db.execute("""SELECT evento_id, nombre_evento, categoria, ciudad, recinto,
+                fecha_hora, localidad, precio_base, aforo_total, aforo_disponible,
+                edad_minima, politica_reembolso, parqueadero, accesibilidad, origen_datos
+            FROM public.eventos_localidades
+            WHERE origen_datos='sintetico'
+            ORDER BY fecha_hora, evento_id, localidad
+            LIMIT 200""").fetchall()
+    return {"eventos": [{**row, "fecha_hora": row["fecha_hora"].isoformat()} for row in rows]}
+
+
 def dispatch(body):
     action = body.get("accion")
     if action in ("preparar", "estado", "confirmar"):
         raise CheckoutError("Las compras no están habilitadas; BoletoAI solo prepara y comparte cotizaciones.")
+    if action in ("preparar_entrega_cotizacion", "estado_entrega_cotizacion"):
+        raise CheckoutError("Los enlaces y la vinculación temporal de Telegram ya no están activos.")
     if action == "catalogo":
         with connect() as db:
             rows = db.execute("""SELECT evento_id,nombre_evento,ciudad,localidad,aforo_disponible
                                   FROM eventos_localidades WHERE fecha_hora > now() AND aforo_disponible > 0
                                   ORDER BY fecha_hora, evento_id, localidad LIMIT 50""").fetchall()
         return {"eventos": rows}
-    if action == "preparar_entrega_cotizacion":
-        return prepare_quote_delivery(body)
-    if action == "estado_entrega_cotizacion":
-        return quote_delivery_status(body)
+    if action == "consultar_catalogo_dashboard":
+        if set(body) != {"accion"}:
+            raise CheckoutError("La consulta del dashboard no admite filtros ni parámetros adicionales.")
+        return dashboard_catalog()
+    if action == "enviar_cotizacion_telegram":
+        if set(body) != {"accion", "session_id", "cotizacion_id", "nombre_completo", "confirmacion_explicita"}:
+            raise CheckoutError("La solicitud de envío no tiene los campos permitidos.")
+        return send_quote_pdf(body)
     raise CheckoutError("Acción de compra no válida.")
 
 
@@ -414,10 +419,10 @@ async def checkout(request):
 
         if contains_plaintext_personal_key(body):
             raise CheckoutError("Los datos personales deben enviarse cifrados.")
-        if body.get("accion") in ("preparar_entrega_cotizacion", "estado_entrega_cotizacion") and set(body) != {
-            "accion", "session_id", "cotizacion_id"
+        if body.get("accion") == "enviar_cotizacion_telegram" and set(body) != {
+            "accion", "session_id", "cotizacion_id", "nombre_completo", "confirmacion_explicita"
         }:
-            raise CheckoutError("Solicitud de entrega de cotización no válida.")
+            raise CheckoutError("Solicitud de envío de cotización no válida.")
         result = await run_in_threadpool(dispatch, body)
         return JSONResponse(result)
     except CheckoutError as exc:

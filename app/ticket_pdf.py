@@ -75,3 +75,50 @@ def render_ticket_pdf(*, tickets, first_name, last_name, national_id, event_name
 
     result = pdf.output()
     return bytes(result)
+
+
+def render_quote_pdf(*, ticket_codes, customer_name, event_name, event_date,
+                     locality, quantity, quoted_total):
+    """Render a demonstration quote with one unique QR code per quoted entry."""
+    if type(quantity) is not int or quantity < 1 or len(ticket_codes) != quantity:
+        raise ValueError("Ticket code count must match quote quantity")
+    if len(set(ticket_codes)) != quantity:
+        raise ValueError("Ticket codes must be unique")
+    if type(quoted_total) is not int or quoted_total < 0:
+        raise ValueError("Quoted total must be a non-negative COP integer")
+
+    date = _display_date(event_date)
+    for value, label in (
+        (customer_name, "Customer name"), (event_name, "Event name"),
+        (date, "Event date"), (locality, "Locality"),
+        *((str(code), "Ticket code") for code in ticket_codes),
+    ):
+        validate_pdf_text(value, label)
+
+    total = f"{quoted_total:,}".replace(",", ".")
+    pdf = FPDF(format="A4")
+    pdf.set_compression(False)
+    pdf.set_auto_page_break(auto=True, margin=16)
+    for code in ticket_codes:
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 20)
+        pdf.cell(0, 13, "BoletoAI - COTIZACIÓN DE DEMOSTRACIÓN", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 12)
+        pdf.multi_cell(0, 7, "SIMULACIÓN · SIN COBRO · NO ES UNA ENTRADA VÁLIDA")
+        pdf.ln(5)
+        pdf.set_font("Helvetica", "B", 15)
+        pdf.multi_cell(0, 8, event_name)
+        pdf.set_font("Helvetica", "", 12)
+        for label, value in (
+            ("Cliente", customer_name), ("Fecha", date), ("Localidad", locality),
+            ("Cantidad de entradas", str(quantity)),
+            ("Valor cotizado total", f"{total} COP"), ("Código único", code),
+        ):
+            pdf.set_font("Helvetica", "B", 11)
+            pdf.write(7, f"{label}: ")
+            pdf.set_font("Helvetica", "", 11)
+            pdf.multi_cell(0, 7, value)
+        qr = BytesIO(_qr_png(str(code)))
+        pdf.image(qr, x=75, y=pdf.get_y() + 8, w=60, h=60)
+
+    return bytes(pdf.output())

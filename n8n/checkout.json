@@ -28,13 +28,13 @@
     },
     {
       "id": "b0a00000-0000-4000-8000-000000000024",
-      "name": "Validar contrato de compra",
+      "name": "Validar contrato de envío PDF",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [130, 0],
       "parameters": {
         "language": "javaScript",
-        "jsCode": "const body = $json.body;\nconst uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);\nif (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid checkout contract');\nif (!['preparar_entrega_cotizacion', 'estado_entrega_cotizacion'].includes(body.accion)) throw new Error('Unsupported checkout action');\nif (!uuid(body.session_id) || !uuid(body.cotizacion_id) || Object.keys(body).some(key => !['accion', 'session_id', 'cotizacion_id'].includes(key))) throw new Error('Invalid quote delivery request');\nreturn [{json: {body}}];"
+        "jsCode": "const body = $json.body;\nconst uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);\nif (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid checkout contract');\nif (body.accion === 'consultar_catalogo_dashboard') { if (Object.keys(body).length !== 1) throw new Error('Dashboard catalog accepts no filters or extra fields'); return [{json: {body}}]; }\nconst expected = ['accion', 'session_id', 'cotizacion_id', 'nombre_completo', 'confirmacion_explicita'];\nif (body.accion !== 'enviar_cotizacion_telegram') throw new Error('Unsupported checkout action');\nif (!uuid(body.session_id) || !uuid(body.cotizacion_id) || typeof body.nombre_completo !== 'string' || body.nombre_completo.length > 120 || body.confirmacion_explicita !== true || Object.keys(body).some(key => !expected.includes(key)) || expected.some(key => !(key in body))) throw new Error('Invalid confirmed quote PDF request');\nreturn [{json: {body}}];"
       }
     },
     {
@@ -56,7 +56,7 @@
     }
   ],
   "connections": {
-    "Webhook compra demo": {"main": [[{"node":"Validar contrato de compra","type":"main","index":0}]]},
-    "Validar contrato de compra": {"main": [[{"node":"Servicio de compra","type":"main","index":0}]]}
+    "Webhook compra demo": {"main": [[{"node":"Validar contrato de envío PDF","type":"main","index":0}]]},
+    "Validar contrato de envío PDF": {"main": [[{"node":"Servicio de compra","type":"main","index":0}]]}
   }
 }
